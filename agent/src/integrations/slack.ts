@@ -67,6 +67,14 @@ export interface SlackClient {
     signal?: AbortSignal;
   }): Promise<void>;
   postFixReport(input: FixReportInput): Promise<SlackPostResult>;
+  /** Replaces a message Rox posted (its text and blocks). */
+  updateMessage(input: {
+    channel: string;
+    ts: string;
+    text: string;
+    blocks?: SlackBlock[];
+    signal?: AbortSignal;
+  }): Promise<void>;
 }
 
 type SlackClientOptions = {
@@ -270,6 +278,19 @@ export function createSlackClient(options: SlackClientOptions): SlackClient {
         input.signal,
       );
       return { channel: data.channel, ts: data.ts };
+    },
+
+    async updateMessage(input) {
+      await call(
+        "chat.update",
+        {
+          channel: input.channel,
+          ts: input.ts,
+          text: input.text,
+          blocks: input.blocks ?? [],
+        },
+        input.signal,
+      );
     },
 
     async replyInThread(input) {

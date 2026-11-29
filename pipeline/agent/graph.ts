@@ -1658,6 +1658,26 @@ Workspaces: ${state.workspaces.join(", ")}${prFilesNote(state.change)}${await pr
     failed: null,
     by: null,
   };
+  // The same patch as an attempt already refused: its result stands. Nothing is run again (no
+  // type check, no Verify, no k6), the refusal is reused and the router decides what is next.
+  const twin = patch.trim()
+    ? state.attempts.find((a) => a.failed && a.patch === patch)
+    : undefined;
+  if (twin) {
+    await emit(run, {
+      step: "fix",
+      kind: "decision",
+      title: `Attempt ${n} is the same patch as attempt ${twin.n}, which ${twin.by} refused: that result is reused, nothing is run again`,
+      status: "fail",
+    });
+    return refuse(
+      ctx,
+      state,
+      made,
+      twin.by ?? "an earlier check",
+      `the same patch as attempt ${twin.n}, already refused: ${twin.failed}`,
+    );
+  }
   if (answer?.outcome !== "fixed") {
     let partial: TestProgress | null = null;
     if (
@@ -1840,6 +1860,17 @@ const judgeNode: Node = async (state, rt) => {
     // Anything not clear-cut, or no answer: a separate model agent that can read the code, with
     // the classifier's scores as leads. The working copy holds the patch, so it reads the result.
     by = spend.modelId;
+    const config = {
+      context: {
+        run,
+        step: "judge",
+        ws: await workspace(),
+        spend,
+        workspaces: state.workspaces,
+      },
+      signal: rt.signal,
+      recursionLimit: AGENT_STEPS,
+    };
     const result = await agents.judge.invoke(
       {
         messages: [
@@ -1849,19 +1880,34 @@ const judgeNode: Node = async (state, rt) => {
           },
         ],
       },
-      {
-        context: {
-          run,
-          step: "judge",
-          ws: await workspace(),
-          spend,
-          workspaces: state.workspaces,
-        },
-        signal: rt.signal,
-        recursionLimit: AGENT_STEPS,
-      },
+      config,
     );
-    review = answerOf(result, Review);
+    // Like the Engineer and the Reproducer: an answer in plain text is asked for once more.
+    review = await answerAgain(
+      agents.judge,
+      result,
+      Review,
+      config,
+      "You stopped without a verdict. Call the answer tool now: accept true or false, and the reason in one or two sentences.",
+    );
+  }
+  // Still no verdict: the Judge failed, not the fix. The fix passed every gate, so it is not thrown
+  // away and redone; it is kept for a human and never published without a Judge's yes.
+  if (!review) {
+    await emit(run, {
+      step: "judge",
+      kind: "review",
+      title:
+        "No answer from the reviewer, asked twice: the fix passed every gate and is kept for a human to review, not published",
+      status: "skipped",
+    });
+    return new Command({
+      update: {
+        outcome: "fixed" as const,
+        reason: `${last.summary} The fix passed every gate, but the reviewer gave no verdict, so it is not published: a human should review it.`,
+      },
+      goto: "report",
+    });
   }
   await emit(run, {
     step: "judge",

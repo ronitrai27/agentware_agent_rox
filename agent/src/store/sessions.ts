@@ -1,4 +1,4 @@
-// The agent's side of the chat log: it is the only writer of events and turns. Every call
+﻿// The agent's side of the chat log: it is the only writer of events and turns. Every call
 // names the user it acts for, and the database refuses anything outside that user's rows.
 import {
   type AgentConfig,
@@ -254,7 +254,33 @@ export type RunEventRow = {
   status: string | null;
   ms: number | null;
   attempt: number | null;
+  /** The event's structured payload, only for the kinds that were asked for. */
+  data?: Record<string, unknown> | null;
 };
+
+type RawRunEvent = {
+  seq: number;
+  at: Date;
+  step: string;
+  kind: string;
+  title: string;
+  status: string | null;
+  ms: number | null;
+  attempt: number | null;
+  data: Record<string, unknown> | null;
+};
+
+const toRunEvent = (r: RawRunEvent): RunEventRow => ({
+  seq: r.seq,
+  at: r.at,
+  step: r.step,
+  kind: r.kind,
+  title: r.title,
+  status: r.status,
+  ms: r.ms,
+  attempt: r.attempt,
+  ...(r.data ? { data: r.data } : {}),
+});
 
 type RawRun = {
   run_id: string;
@@ -300,6 +326,9 @@ const toRun = (r: RawRun): RunRow => ({
   lastSeq: r.last_seq,
   prMergedAt: r.pr_merged_at,
 });
+
+/** Hosted MCP servers that sign in with OAuth (rows in mcp_oauth). */
+export type McpOAuthProvider = "vercel" | "grafana";
 
 export type Store = ReturnType<typeof createStore>;
 
@@ -453,6 +482,21 @@ export function createStore(db: Db) {
           [sessionId, options.afterSeq ?? 0, limit],
         );
         return rows.map(toEvent);
+      });
+    },
+
+    /** The newest event of one type in a chat, or null. */
+    async latestEventOfType(
+      userId: string,
+      sessionId: string,
+      type: string,
+    ): Promise<StoredEvent | null> {
+      return db.withUser(userId, async (c) => {
+        const { rows } = await c.query<RawEvent>(
+          `SELECT ${EVENT_COLUMNS} FROM session_events WHERE session_id = $1 AND type = $2 ORDER BY seq DESC LIMIT 1`,
+          [sessionId, type],
+        );
+        return rows[0] ? toEvent(rows[0]) : null;
       });
     },
 
@@ -624,43 +668,58 @@ export function createStore(db: Db) {
       });
     },
 
-    /** The steps of one run after `afterSeq`, oldest first, at most `limit`, plus the last seq. */
+    /**
+     * The steps of one run after `afterSeq`, oldest first, at most `limit`. `withData` names the
+     * event kinds whose payload (run_events.data) is returned too; others come without it.
+     */
     async listRunEvents(
       userId: string,
       runId: string,
       afterSeq: number,
       limit: number,
+      withData: readonly string[] = [],
     ): Promise<RunEventRow[]> {
       return db.withUser(userId, async (c) => {
-        const { rows } = await c.query<{
-          seq: number;
-          at: Date;
-          step: string;
-          kind: string;
-          title: string;
-          status: string | null;
-          ms: number | null;
-          attempt: number | null;
-        }>(
+        const { rows } = await c.query<RawRunEvent>(
           // Newest `limit` after the cursor, then put back in order.
           `SELECT * FROM (
-             SELECT e.seq, e.at, e.step, e.kind, e.title, e.status, e.ms, e.attempt
+             SELECT e.seq, e.at, e.step, e.kind, e.title, e.status, e.ms, e.attempt,
+                    CASE WHEN e.kind = ANY($5::text[]) THEN e.data END AS data
                FROM run_events e JOIN runs r ON r.run_id = e.run_id
               WHERE r.user_id = $1 AND e.run_id = $2 AND e.seq > $3
               ORDER BY e.seq DESC LIMIT $4
            ) t ORDER BY seq`,
-          [userId, runId, afterSeq, Math.min(200, Math.max(1, limit))],
+          [
+            userId,
+            runId,
+            afterSeq,
+            Math.min(200, Math.max(1, limit)),
+            [...withData],
+          ],
         );
-        return rows.map((r) => ({
-          seq: r.seq,
-          at: r.at,
-          step: r.step,
-          kind: r.kind,
-          title: r.title,
-          status: r.status,
-          ms: r.ms,
-          attempt: r.attempt,
-        }));
+        return rows.map(toRunEvent);
+      });
+    },
+
+    /**
+     * Every event of one run of the given kinds, with its payload, oldest first. For the full
+     * record of a run (runs_details): model and tool call traces are not among them.
+     */
+    async listRunEventsOfKinds(
+      userId: string,
+      runId: string,
+      kinds: readonly string[],
+      limit = 400,
+    ): Promise<RunEventRow[]> {
+      return db.withUser(userId, async (c) => {
+        const { rows } = await c.query<RawRunEvent>(
+          `SELECT e.seq, e.at, e.step, e.kind, e.title, e.status, e.ms, e.attempt, e.data
+             FROM run_events e JOIN runs r ON r.run_id = e.run_id
+            WHERE r.user_id = $1 AND e.run_id = $2 AND e.kind = ANY($3::text[])
+            ORDER BY e.seq LIMIT $4`,
+          [userId, runId, [...kinds], Math.min(1000, Math.max(1, limit))],
+        );
+        return rows.map(toRunEvent);
       });
     },
 
@@ -708,10 +767,10 @@ export function createStore(db: Db) {
       });
     },
 
-    /** An MCP server's OAuth row (Vercel): the client and the encrypted token set. Null when not connected. */
+    /** An MCP server's OAuth row (Vercel, Grafana): the client and the encrypted token set. Null when not connected. */
     async getMcpOAuth(
       userId: string,
-      provider: "vercel",
+      provider: McpOAuthProvider,
     ): Promise<{ clientInfo: unknown; secret: StoredKey } | null> {
       return db.withUser(userId, async (c) => {
         const { rows } = await c.query<{
@@ -741,7 +800,7 @@ export function createStore(db: Db) {
     /** Saves a refreshed token set (already encrypted) or new client information. */
     async saveMcpOAuth(
       userId: string,
-      provider: "vercel",
+      provider: McpOAuthProvider,
       update: {
         clientInfo?: unknown;
         secret?: { iv: Buffer; ciphertext: Buffer; tag: Buffer };

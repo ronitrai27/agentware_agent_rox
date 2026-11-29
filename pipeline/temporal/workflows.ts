@@ -62,6 +62,13 @@ export type RunState = {
 };
 export const stateQuery = defineQuery<RunState>("state");
 
+/** A human's answer to "merge this fix?" (run sheet, Slack or Telegram; src/lib/merge-approval.ts). */
+export type MergeDecision = { approve: boolean; by: string; via: string };
+export const mergeDecisionSignal =
+  defineSignal<[MergeDecision]>("mergeDecision");
+/** How long a run waits for that answer before it leaves the pull request open. */
+const MERGE_WAIT_HOURS = 24;
+
 export type LabStart = Omit<LabInput, "run" | "workflowId"> & {
   /** Let the agent fix what failed. */
   fix?: boolean;
@@ -102,6 +109,12 @@ export async function labChecks(start: LabStart): Promise<CheckResult[]> {
   });
   setHandler(resumeSignal, () => {
     paused = false;
+  });
+  // Only an answer to a question this run asked counts, and only the first one.
+  let awaitingMerge = false;
+  let mergeDecision: MergeDecision | null = null;
+  setHandler(mergeDecisionSignal, (d) => {
+    if (awaitingMerge && !mergeDecision) mergeDecision = d;
   });
   setHandler(stateQuery, () => ({
     run: input.run,
@@ -300,36 +313,68 @@ export async function labChecks(start: LabStart): Promise<CheckResult[]> {
             results,
             installed.head ? null : installed.summary,
           );
-        if (fixing)
-          await pausable("fix agent", () =>
-            steps.labFix({
-              run: input.run,
-              repo: input.repo,
-              workspaces: facts.workspaces,
-              head: input.head,
-              base: input.base,
-              report: start.report,
-              settings,
-              incident: brief,
-              ...(start.prBranch
-                ? {
-                    publish: {
-                      repo: input.repo,
-                      kind: "pr" as const,
-                      branch: start.prBranch,
-                    },
-                  }
-                : brief && start.baseBranch
+        const fixed = !fixing
+          ? null
+          : await pausable("fix agent", () =>
+              steps.labFix({
+                run: input.run,
+                repo: input.repo,
+                workspaces: facts.workspaces,
+                head: input.head,
+                base: input.base,
+                report: start.report,
+                settings,
+                incident: brief,
+                ...(start.prBranch
                   ? {
                       publish: {
                         repo: input.repo,
-                        kind: "incident" as const,
-                        base: start.baseBranch,
+                        kind: "pr" as const,
+                        branch: start.prBranch,
                       },
                     }
-                  : {}),
-            }),
+                  : brief && start.baseBranch
+                    ? {
+                        publish: {
+                          repo: input.repo,
+                          kind: "incident" as const,
+                          base: start.baseBranch,
+                        },
+                      }
+                    : {}),
+              }),
+            );
+        // Merge PR is on and the fix was accepted: a human approves first (run sheet, Slack or
+        // Telegram), and only code merges, only on a yes. Waiting for a person is not the run's
+        // time (the time limit stops counting) and needs no sandbox.
+        if (
+          settings.prAction === "merge_pr" &&
+          fixed?.outcome === "fixed" &&
+          fixed.pr
+        ) {
+          done = true;
+          await cleanup.labCleanup(input);
+          const ask = {
+            run: input.run,
+            repo: input.repo,
+            pr: { number: fixed.pr.number, url: fixed.pr.url },
+            report: start.report ?? null,
+            hours: MERGE_WAIT_HOURS,
+          };
+          step = "waiting for merge approval";
+          awaitingMerge = true;
+          await steps.mergeAwait(ask);
+          const answered = await condition(
+            () => mergeDecision !== null,
+            `${MERGE_WAIT_HOURS} hours`,
           );
+          awaitingMerge = false;
+          step = "merging";
+          await steps.mergeDecide({
+            ...ask,
+            decision: answered ? mergeDecision : null,
+          });
+        }
         step = "finishing";
         await steps.labFinish(input, results, "completed", null);
         return results;
@@ -459,6 +504,54 @@ export async function labAbort(state: RunState, why: string): Promise<void> {
         `${why} (stopped at: ${at})`,
       )
       .catch(() => {});
+}
+
+/**
+ * Quick Judge Mode (src/lib/demo-runs.ts): the real pipeline on the bundled demo app with one
+ * planted change. It goes through labChecks like a webhook run, but with no pull request branch,
+ * no base branch and no report target, so nothing can be published or sent anywhere.
+ */
+export async function demoRun(input: {
+  scenario: string;
+  userId: string;
+}): Promise<CheckResult[]> {
+  const d = await steps.demoPrepare(input.scenario);
+  const origin = {
+    source: d.kind === "sentry" ? "sentry" : "github",
+    trigger: d.trigger,
+    invokedBy: "webhook" as const,
+    eventId: `demo:${input.scenario}`,
+    userId: input.userId,
+  };
+  if (d.kind === "sentry" && d.sentryIssueId)
+    return labChecks({
+      repo: d.repo,
+      head: d.head,
+      base: null,
+      pr: null,
+      title: `Sentry: ${d.title}`,
+      profile: "fast",
+      fix: true,
+      origin,
+      incident: {
+        source: "sentry",
+        trigger: d.trigger,
+        why: "a new issue was created (recorded demo event)",
+        issueId: d.sentryIssueId,
+        title: d.title,
+        link: null,
+      },
+    });
+  return labChecks({
+    repo: d.repo,
+    head: d.head,
+    base: d.base,
+    pr: d.pr,
+    title: d.title,
+    profile: "fast",
+    fix: true,
+    origin,
+  });
 }
 
 /** What the Sentry webhook starts a run with (src/lib/rox-runs.ts startIncidentRun). */

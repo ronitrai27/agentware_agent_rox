@@ -1,4 +1,4 @@
-// Rox Lab activities. Each one is a step Temporal can retry on another worker. They heartbeat
+﻿// Rox Lab activities. Each one is a step Temporal can retry on another worker. They heartbeat
 // every 5 seconds, so a dead worker is noticed within the heartbeat timeout and a cancel
 // reaches the sandbox.
 
@@ -36,7 +36,11 @@ import type {
 } from "../agent/graph";
 import { type HuntResult, runHunt } from "../agent/hunt";
 import { REPO, startCase } from "../agent/lab-run";
-import { type ReportTarget, sendRunNote } from "../agent/notify";
+import {
+  type ReportTarget,
+  sendMergeApprovalRequest,
+  sendRunNote,
+} from "../agent/notify";
 import { commitFiles, filesFrom, openPullRequest } from "../agent/publish";
 import { type FixResult, runFix } from "../agent/run";
 import { serviceGates } from "../agent/service-gates";
@@ -51,6 +55,13 @@ import {
   type RunInput,
   runCheck,
 } from "../src/checks";
+import {
+  DEMO_REPO,
+  DEMO_SCENARIOS,
+  demoScenario,
+  isDemoRepo,
+  prepareDemoCommits,
+} from "../src/demo";
 import { destroyRun, ensureVolume } from "../src/docker";
 import { cacheDir, runDir } from "../src/env";
 import { emit, readEvents } from "../src/events";
@@ -615,60 +626,8 @@ export async function labFix(input: FixInput): Promise<FixResult> {
         throw ApplicationFailure.nonRetryable(error.message, "BudgetError");
       throw error;
     }
-    // Merge PR (Settings > Agent): Rox merges its own verified fix, then says so. Code decides
-    // this from the user's setting; no model can ask for it.
-    if (
-      settings.prAction === "merge_pr" &&
-      result.outcome === "fixed" &&
-      result.pr
-    ) {
-      const pr = result.pr;
-      const target = input.publish?.repo ?? repo;
-      try {
-        const sha = await mergePullRequest(
-          target,
-          pr.number,
-          `fix: Rox run ${run.slice(0, 8)}`,
-        );
-        await markMerged(run);
-        await emit(run, {
-          step: "publish",
-          kind: "pr.merged",
-          title: `Merged pull request #${pr.number} (${sha.slice(0, 7)}), as chosen in Settings > Agent`,
-          status: "pass",
-          data: { url: pr.url, sha },
-        });
-        if (input.report)
-          await sendRunNote(input.report, {
-            run,
-            headline: `Rox merged its fix: ${target} #${pr.number}`,
-            lines: [
-              "Every check passed and the reviewer accepted it.",
-              "Merged without waiting for a human, because Merge PR is on in Settings > Agent.",
-              `Merge commit ${sha.slice(0, 7)}.`,
-            ],
-            link: pr.url,
-          });
-      } catch (error) {
-        const why = error instanceof Error ? error.message : String(error);
-        await emit(run, {
-          step: "publish",
-          kind: "pr.merge_failed",
-          title: `Could not merge #${pr.number}; it stays open for a human: ${why.slice(0, 200)}`,
-          status: "error",
-        });
-        if (input.report)
-          await sendRunNote(input.report, {
-            run,
-            headline: `Rox could not merge ${target} #${pr.number}`,
-            lines: [
-              `GitHub said: ${why.slice(0, 300)}`,
-              "The pull request stays open for you to merge.",
-            ],
-            link: pr.url,
-          });
-      }
-    }
+    // Merge PR (Settings > Agent) is no longer done here: the workflow asks a human first
+    // (mergeAwait, then mergeDecide after Approve), and merges only on a yes.
     await mkdir(runDir(run), { recursive: true });
     await setRunOutcome(
       run,
@@ -1065,6 +1024,146 @@ export async function agent2Hunt(input: LabInput): Promise<HuntResult | null> {
   );
 }
 
+// ---------- Merge approval (human in the loop) ----------
+
+export type MergeAsk = {
+  run: string;
+  repo: string;
+  pr: { number: number; url: string };
+  report: ReportTarget | null;
+  hours: number;
+};
+
+/**
+ * Merge PR is on and the fix was accepted: the run waits for a human. Marks the run paused, writes
+ * `merge.awaiting` (the run sheet shows Approve and Reject from it) and asks the report app too.
+ */
+export async function mergeAwait(a: MergeAsk): Promise<void> {
+  await setRunStatus(a.run, "paused");
+  let asked: string | null = null;
+  let askError: string | null = null;
+  if (a.report)
+    asked = await sendMergeApprovalRequest(a.report, a).catch((e) => {
+      askError = e instanceof Error ? e.message : String(e);
+      return null;
+    });
+  await emit(a.run, {
+    step: "publish",
+    kind: "merge.awaiting",
+    title: `Waiting for a human to approve merging #${a.pr.number} (Merge PR is on in Settings > Agent)${
+      a.report
+        ? asked
+          ? `; asked in ${a.report.to} too`
+          : `; asking in ${a.report.to} failed: ${String(askError).slice(0, 120)}`
+        : ""
+    }`,
+    status: "running",
+    data: {
+      url: a.pr.url,
+      number: a.pr.number,
+      until: new Date(Date.now() + a.hours * 3_600_000).toISOString(),
+      ...(asked ? { asked: `${a.report?.to}:${asked}` } : {}),
+    },
+  });
+}
+
+/** After the wait: merge on Approve; on Reject or no answer, the pull request stays open. */
+export async function mergeDecide(
+  a: MergeAsk & {
+    decision: { approve: boolean; by: string; via: string } | null;
+  },
+): Promise<void> {
+  await setRunStatus(a.run, "running");
+  const note = (headline: string, lines: string[]) =>
+    a.report
+      ? sendRunNote(
+          a.report,
+          { run: a.run, headline, lines, link: a.pr.url },
+          "merge.note",
+        )
+      : Promise.resolve(true);
+  const d = a.decision;
+  if (!d?.approve) {
+    const title = d
+      ? `Merge rejected by ${d.by} (${d.via}): pull request #${a.pr.number} stays open`
+      : `No answer within ${a.hours} hours: pull request #${a.pr.number} stays open for a human`;
+    await emit(a.run, {
+      step: "publish",
+      kind: d ? "merge.rejected" : "merge.expired",
+      title,
+      status: "skipped",
+    });
+    await note(`Rox did not merge ${a.repo} #${a.pr.number}`, [title]);
+    return;
+  }
+  try {
+    const sha = await mergePullRequest(
+      a.repo,
+      a.pr.number,
+      `fix: Rox run ${a.run.slice(0, 8)}`,
+    );
+    await markMerged(a.run);
+    await emit(a.run, {
+      step: "publish",
+      kind: "pr.merged",
+      title: `Merged pull request #${a.pr.number} (${sha.slice(0, 7)}), approved by ${d.by} in ${d.via}`,
+      status: "pass",
+      data: { url: a.pr.url, sha, approvedBy: d.by, via: d.via },
+    });
+    await note(`Rox merged its fix: ${a.repo} #${a.pr.number}`, [
+      `Approved by ${d.by} in ${d.via}.`,
+      `Merge commit ${sha.slice(0, 7)}.`,
+    ]);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    await emit(a.run, {
+      step: "publish",
+      kind: "pr.merge_failed",
+      title: `Approved, but GitHub refused the merge of #${a.pr.number}; it stays open: ${why.slice(0, 200)}`,
+      status: "error",
+    });
+    await note(`Rox could not merge ${a.repo} #${a.pr.number}`, [
+      `GitHub said: ${why.slice(0, 300)}`,
+      "The pull request stays open for you to merge.",
+    ]);
+  }
+}
+
+// ---------- Quick Judge Mode ----------
+
+/**
+ * A demo run's commits on the bundled app (pipeline/src/demo.ts), and what it stands for. Local
+ * git only: nothing is fetched from or pushed to GitHub.
+ */
+export async function demoPrepare(scenarioId: string): Promise<{
+  repo: string;
+  base: string;
+  head: string;
+  kind: "pr" | "ci" | "sentry";
+  trigger: string;
+  title: string;
+  pr: number | null;
+  sentryIssueId: string | null;
+}> {
+  const s = demoScenario(scenarioId);
+  if (!s)
+    throw ApplicationFailure.nonRetryable(
+      `No demo scenario "${scenarioId}"`,
+      "DemoError",
+    );
+  const { base, head } = await prepareDemoCommits(s);
+  return {
+    repo: DEMO_REPO,
+    base,
+    head,
+    kind: s.kind,
+    trigger: s.trigger,
+    title: s.title,
+    pr: s.pr,
+    sentryIssueId: s.sentry?.issueId ?? null,
+  };
+}
+
 // ---------- Sentry incidents ----------
 
 /** The head of the repository's default branch: what a Sentry incident run checks out. */
@@ -1169,10 +1268,21 @@ export async function incidentBrief(input: IncidentInput): Promise<Incident> {
     status: "running",
     data: { why: input.why, issueId: input.issueId, link: input.link },
   });
-  const sentry = sentryFromEnv();
-  if (!sentry)
+  // Quick Judge Mode: a recorded Sentry event of the bundled demo app, read instead of Sentry's API.
+  const recorded = isDemoRepo(input.repo)
+    ? DEMO_SCENARIOS.find((s) => s.sentry?.issueId === input.issueId)?.sentry
+    : null;
+  if (isDemoRepo(input.repo) && !recorded)
+    throw new Error(`No recorded demo event ${input.issueId}`);
+  const sentry = recorded ? null : sentryFromEnv();
+  if (!recorded && !sentry)
     throw new Error("SENTRY_AUTH_TOKEN and SENTRY_ORG are not set in .env");
-  const facts = await incidentFacts(sentry, input.issueId);
+  const facts = recorded
+    ? recorded.facts
+    : await incidentFacts(
+        sentry as NonNullable<ReturnType<typeof sentryFromEnv>>,
+        input.issueId,
+      );
   // Event text is data: quoted into the trace, never followed.
   await emit(input.run, {
     step: "incident",
@@ -1185,7 +1295,7 @@ export async function incidentBrief(input: IncidentInput): Promise<Incident> {
     data: {
       summary: [facts.service, facts.release, facts.environment]
         .filter(Boolean)
-        .join(" · "),
+        .join(" Â· "),
       link: input.link ?? facts.link ?? null,
     },
   });
@@ -1214,12 +1324,13 @@ export async function incidentBrief(input: IncidentInput): Promise<Incident> {
     },
   });
   // What changed near the code that threw.
-  const recent = input.repo
-    ? await recentCommits(input.repo, facts.file).catch(() => ({
-        commits: [] as string[],
-        scope: "",
-      }))
-    : { commits: [] as string[], scope: "" };
+  const recent =
+    input.repo && !isDemoRepo(input.repo)
+      ? await recentCommits(input.repo, facts.file).catch(() => ({
+          commits: [] as string[],
+          scope: "",
+        }))
+      : { commits: [] as string[], scope: "" };
   await emit(input.run, {
     step: "incident",
     kind: "incident.commits",

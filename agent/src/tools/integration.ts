@@ -25,19 +25,27 @@ import { costUsd } from "../../../src/lib/models";
 import { need } from "../config";
 import {
   type McpSource,
+  plainObjectSchemas,
   READ_ONLY_TOOLS,
   readOnlyTools,
 } from "../guardrails/mcp-tools";
 import { betterstackFromEnv } from "../integrations/betterstack";
 import { betterstackMcp } from "../integrations/betterstack-mcp";
+import {
+  grafanaMcp,
+  grafanaOAuthConfig,
+  grafanaSecretContext,
+} from "../integrations/grafana-mcp";
 import { sentryFromEnv } from "../integrations/sentry";
 import { sentryMcp } from "../integrations/sentry-mcp";
 import {
   RoxOAuthProvider,
   vercelMcp,
+  vercelOAuthConfig,
   vercelSecretContext,
 } from "../integrations/vercel-mcp";
 import { redactText } from "../redact";
+import type { McpOAuthProvider } from "../store/sessions";
 import { decryptSecret, encryptSecret } from "../vault";
 import { defineTool } from "./define";
 import { type ToolContext, ToolError } from "./types";
@@ -57,6 +65,7 @@ const NAMES: Record<McpSource, string> = {
   betterstack: "Better Stack",
   sentry: "Sentry",
   vercel: "Vercel",
+  grafana: "Grafana",
 };
 
 const RULES = `Rules:
@@ -77,6 +86,9 @@ Some tools are not in your list: find them with search_tools, read them with get
 Start with search_issues for "what is failing", then get_issue_details, get_event_stacktrace or search_issue_events for one issue. Use search_errors, search_logs and search_traces for events over time, and find_releases or get_release_details for "what was deployed".`,
     vercel: `You answer questions about Vercel: projects, deployments, build logs, and runtime errors and logs.
 Find IDs first when you do not have them: list_teams, then list_projects (pass the teamId). For a failed deploy: list_deployments (state ERROR), then get_deployment_build_logs. For production errors: get_runtime_errors first, then get_runtime_logs. Runtime data goes back at most 7 days. If a call is refused for a team's scope (403, "re-authenticate to this scope"), call authorize_team_access (or authorize_team_sso) with that teamId and give the user the link it returns, as [Approve Vercel team access](link); do not retry before they approve.`,
+    grafana: `You answer questions about Grafana Cloud: metrics (Prometheus/PromQL), logs (Loki/LogQL), traces (Tempo/TraceQL), alert rules, incidents, dashboards and on-call.
+Find data sources first when you need a uid: list_datasources (type prometheus, loki or tempo). Metrics: list_prometheus_metric_names or label values to find the right series, then query_prometheus with a time range. Logs: list_loki_label_names / values, then query_loki_logs with a narrow LogQL selector and a time range. Traces: search_tempo_traces (TraceQL), then get_tempo_trace. Alerts: alerting_rules_read for alert rules and their state (firing, pending, normal), list_alert_groups for active alert groups. Incidents: list_incidents, get_incident. "Is anything firing" means alert rules, not incidents: check alerting_rules_read. Dashboards: search_dashboards, then get_dashboard_summary or get_dashboard_panel_queries.
+Always give the time range you queried. Prefer aggregated queries (rate, count_over_time) over raw dumps.`,
   };
   return `${how[source]}
 Connected: ${scope}. Now: ${today}.
@@ -143,41 +155,67 @@ async function open(source: McpSource, ctx: ToolContext): Promise<Opened> {
       scope: `Sentry org "${org}", project "${project}"`,
     };
   }
-  const row = await ctx.store.getMcpOAuth(ctx.userId, "vercel");
+  if (source === "grafana") {
+    const provider = await oauthProvider("grafana", ctx, connectHint);
+    return {
+      mcp: grafanaMcp(provider),
+      scope:
+        "the Grafana Cloud stack the user signed in to (read and query access only)",
+    };
+  }
+  return {
+    mcp: vercelMcp(await oauthProvider("vercel", ctx, connectHint)),
+    scope: "the Vercel account the user signed in with",
+  };
+}
+
+/** The user's saved OAuth sign-in to a hosted MCP server; refreshed tokens are saved back. */
+async function oauthProvider(
+  source: McpOAuthProvider,
+  ctx: ToolContext,
+  connectHint: string,
+): Promise<RoxOAuthProvider> {
+  const row = await ctx.store.getMcpOAuth(ctx.userId, source);
   if (!row)
-    throw new ToolError("unavailable", "Vercel is not connected.", {
+    throw new ToolError("unavailable", `${NAMES[source]} is not connected.`, {
       hint: connectHint,
     });
   const key = need("ENCRYPTION_KEY");
-  const context = vercelSecretContext(ctx.userId);
+  const context =
+    source === "grafana"
+      ? grafanaSecretContext(ctx.userId)
+      : vercelSecretContext(ctx.userId);
   let tokens = JSON.parse(
     decryptSecret(row.secret, context, key),
   ) as StoredOAuthTokens;
   let client = (row.clientInfo ?? undefined) as
     | OAuthClientInformationMixed
     | undefined;
-  const provider = new RoxOAuthProvider({
-    loadTokens: async () => tokens,
-    saveTokens: async (next) => {
-      tokens = next;
-      const secret = encryptSecret(JSON.stringify(next), context, key);
-      await ctx.store.saveMcpOAuth(ctx.userId, "vercel", { secret });
+  return new RoxOAuthProvider(
+    {
+      loadTokens: async () => tokens,
+      saveTokens: async (next) => {
+        tokens = next;
+        const secret = encryptSecret(JSON.stringify(next), context, key);
+        await ctx.store.saveMcpOAuth(ctx.userId, source, { secret });
+      },
+      loadClient: async () => client,
+      saveClient: async (info) => {
+        client = info;
+        await ctx.store.saveMcpOAuth(ctx.userId, source, { clientInfo: info });
+      },
+      onRedirect: () => {
+        throw new ToolError(
+          "forbidden",
+          `The ${NAMES[source]} sign-in has expired.`,
+          {
+            hint: `Reconnect ${NAMES[source]} in Connections, then ask again.`,
+          },
+        );
+      },
     },
-    loadClient: async () => client,
-    saveClient: async (info) => {
-      client = info;
-      await ctx.store.saveMcpOAuth(ctx.userId, "vercel", { clientInfo: info });
-    },
-    onRedirect: () => {
-      throw new ToolError("forbidden", "The Vercel sign-in has expired.", {
-        hint: "Reconnect Vercel in Connections, then ask again.",
-      });
-    },
-  });
-  return {
-    mcp: vercelMcp(provider),
-    scope: "the Vercel account the user signed in with",
-  };
+    source === "grafana" ? grafanaOAuthConfig() : vercelOAuthConfig(),
+  );
 }
 
 export const integrationQuery = defineTool({
@@ -188,11 +226,12 @@ export const integrationQuery = defineTool({
     "source 'betterstack': uptime monitors, heartbeats, incidents and their timelines, on-call, logs and errors. " +
     "source 'sentry': the user's connected Sentry project: issues, events, stack traces, traces, logs, releases, monitors. " +
     "source 'vercel': projects, deployments, build logs, runtime errors and logs. " +
+    "source 'grafana': Grafana Cloud metrics (PromQL), logs (LogQL), traces (Tempo), alert rules and their state, incidents, dashboards, on-call. " +
     "Ask one specific question per call and include any IDs, names or time range you know; for several apps, call it once per app (in parallel). " +
     "It cannot change anything (no resolving, assigning, acknowledging or deploying). Do NOT use it for Rox's own pipeline runs (runs_query) or to check what is connected (connections_list).",
   input: z.object({
     source: z
-      .enum(["betterstack", "sentry", "vercel"])
+      .enum(["betterstack", "sentry", "vercel", "grafana"])
       .describe("The app to ask."),
     question: z
       .string()
@@ -231,10 +270,21 @@ export const integrationQuery = defineTool({
         );
       }
       const tools = readOnlyTools(source, listed);
+      // A tool with a top-level anyOf (Better Stack's `documentation`) would make the model
+      // provider refuse the whole request; make every schema a plain object first.
+      plainObjectSchemas(tools);
       if (!tools.length)
         throw new ToolError(
           "unavailable",
-          `${NAMES[source]}'s MCP server offered none of the read tools Rox allows.`,
+          `${NAMES[source]}'s MCP server offered none of the read tools Rox allows. It offered: ${
+            listed
+              .map((t) => t.name)
+              .slice(0, 40)
+              .join(", ") || "nothing"
+          }.`,
+          {
+            hint: "The read-only allowlist (agent/src/guardrails/mcp-tools.ts) needs the server's tool names.",
+          },
         );
 
       const emit = (data: Record<string, unknown>) =>

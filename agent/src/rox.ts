@@ -12,6 +12,7 @@ import pg from "pg";
 import { priceOf } from "../../src/lib/models";
 import { agentDatabaseUrl, need } from "./config";
 import { createDb } from "./db";
+import { readCompaction, scheduleCompaction } from "./graph/compaction";
 import {
   DEFAULT_LIMITS,
   EVENT,
@@ -141,10 +142,24 @@ export function createRox(deps: RoxDeps) {
         },
         modelCalls: 0,
         toolCalls: 0,
+        // One small read; a failed read only means the full history is sent.
+        compaction: await readCompaction(store, userId, sessionId).catch(
+          () => null,
+        ),
       };
       turn = current;
       mine.add(turn);
       await runTurn(graph, turn, { text, signal, live });
+      // After the answer, detached: never blocks this chat, the next message or the graph.
+      scheduleCompaction({
+        store,
+        userId,
+        sessionId,
+        turnId,
+        messages: async () =>
+          ((await graph.getState({ configurable: { thread_id: sessionId } }))
+            .values?.messages ?? []) as BaseMessage[],
+      });
     } catch (error) {
       // The turn could not even start (no model, no key). Say so in the chat, in plain words.
       const known = error instanceof ModelUnavailable ? error : null;

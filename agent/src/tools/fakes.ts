@@ -129,6 +129,7 @@ export function fakeStore(
     user?: Partial<UserRow>;
     keys?: string[];
     runs?: RunRow[];
+    events?: RunEventRow[];
   } = {},
 ): Store {
   const runs = options.runs ?? fakeRuns;
@@ -178,7 +179,20 @@ export function fakeStore(
       _runId: string,
       afterSeq: number,
       limit: number,
-    ) => fakeEvents.filter((e) => e.seq > afterSeq).slice(-limit),
+      withData: readonly string[] = [],
+    ) =>
+      (options.events ?? fakeEvents)
+        .filter((e) => e.seq > afterSeq)
+        .slice(-limit)
+        .map(({ data, ...e }) =>
+          data && withData.includes(e.kind) ? { ...e, data } : e,
+        ),
+    listRunEventsOfKinds: async (
+      _userId: string,
+      _runId: string,
+      kinds: readonly string[],
+    ) => (options.events ?? fakeEvents).filter((e) => kinds.includes(e.kind)),
+    latestEventOfType: async () => null,
   } as unknown as Store;
 }
 

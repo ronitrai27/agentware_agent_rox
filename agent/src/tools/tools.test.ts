@@ -305,9 +305,10 @@ test("connections_list: GitHub connected, Slack connectable, the rest not built"
     // Only what the database knows: no app is listed from a hardcoded list.
     assert.deepEqual(
       list.map((c) => c.id),
-      ["github", "slack", "sentry", "betterstack", "vercel"],
+      ["github", "slack", "sentry", "betterstack", "vercel", "grafana"],
     );
-    assert.match(out.summary, /1 of 5 connected/);
+    assert.equal(list.find((c) => c.id === "grafana")?.status, "not_connected");
+    assert.match(out.summary, /1 of 6 connected/);
   }
 });
 

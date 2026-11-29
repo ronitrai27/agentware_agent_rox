@@ -8,6 +8,7 @@ import { integrationQuery } from "./integration";
 import { planUpdate } from "./plan";
 import { repoInfo } from "./repo";
 import { modelText, runTool } from "./run";
+import { runsDetails } from "./run-details";
 import { runsGet, runsQuery } from "./runs";
 import { setupOverview } from "./setup";
 import { type ToolDef, ToolError } from "./types";
@@ -20,6 +21,7 @@ export const roxTools = [
   // runs: the pipeline's runs and their steps
   runsQuery,
   runsGet,
+  runsDetails,
   // repo: the GitHub repository and its activity (read-only)
   repoInfo,
   // setup: what the user chose in the setup guide

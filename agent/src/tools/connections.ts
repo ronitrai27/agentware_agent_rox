@@ -1,4 +1,4 @@
-// Tools about the apps Rox can listen to or report to. Every status here is real: GitHub and Sentry
+﻿// Tools about the apps Rox can listen to or report to. Every status here is real: GitHub and Sentry
 // from the setup, Slack from the user's saved connection plus a live check of the bot token. Nothing is
 // guessed; a failed check says exactly what failed.
 import { z } from "zod";
@@ -31,8 +31,8 @@ export const connectionsList = defineTool({
   name: "connections_list",
   group: "connections",
   description:
-    "Reads, right now, everything about the apps around Rox in one call: each connection (GitHub, Slack, Sentry, Better Stack, Vercel; Telegram only when saved) as connected, not connected, or an error with the exact reason (Slack is also checked live), " +
-    "with `queryWith` naming the tool that reads that app's data (integration_query for Sentry, Better Stack and Vercel), " +
+    "Reads, right now, everything about the apps around Rox in one call: each connection (GitHub, Slack, Sentry, Better Stack, Vercel, Grafana; Telegram only when saved) as connected, not connected, or an error with the exact reason (Slack is also checked live), " +
+    "with `queryWith` naming the tool that reads that app's data (integration_query for Sentry, Better Stack, Vercel and Grafana), " +
     "AND the triggers the user turned on in Settings > Workflow for every app (what wakes Rox: a PR against main, a failed CI check, a new Sentry issue, ...), with whether each can actually fire. " +
     "Call it every time the user asks what Rox is connected to, what wakes Rox, which triggers are on, or what Rox can see or do. The user can change these at any moment, so never answer from an earlier call. " +
     "It only reads. To change a connection the user goes to Connections (/home/connections); to change triggers, Settings > Workflow (/home/settings). Say so when they want to change something.",
@@ -193,6 +193,27 @@ export const connectionsList = defineTool({
           canBeConnectedNow: true,
           connectAt: "/home/connections",
         };
+    const grafanaRow = await ctx.store.getMcpOAuth(ctx.userId, "grafana");
+    const grafana: Connection & { queryWith?: string } = grafanaRow
+      ? {
+          id: "grafana",
+          name: "Grafana",
+          status: "connected",
+          detail:
+            "Signed in to Grafana Cloud (OAuth, read and query scopes only). Rox can read metrics (PromQL), logs (LogQL), traces, alert rules, incidents and dashboards now. Grafana alert webhooks are not built yet, so Grafana does not wake Rox.",
+          gives:
+            "answers questions about metrics, logs, traces, alerts, incidents and dashboards",
+          canBeConnectedNow: true,
+          queryWith: QUERY,
+        }
+      : {
+          id: "grafana",
+          name: "Grafana",
+          status: "not_connected",
+          detail: "Not connected.",
+          canBeConnectedNow: true,
+          connectAt: "/home/connections",
+        };
     if (sentry.status === "connected")
       Object.assign(sentry, {
         queryWith: QUERY,
@@ -219,6 +240,7 @@ export const connectionsList = defineTool({
       sentry,
       betterstack,
       vercel,
+      grafana,
       ...telegram,
     ];
 
@@ -264,6 +286,6 @@ export const connectionsList = defineTool({
     const connected = list.filter((c) => c.status === "connected").length;
     const errors = list.filter((c) => c.status === "error").length;
     const on = (output as { triggersOn?: number }).triggersOn ?? 0;
-    return `${connected} of ${list.length} connected${errors ? `, ${errors} with an error` : ""} · ${on} ${on === 1 ? "trigger" : "triggers"} on`;
+    return `${connected} of ${list.length} connected${errors ? `, ${errors} with an error` : ""} Â· ${on} ${on === 1 ? "trigger" : "triggers"} on`;
   },
 });

@@ -11,8 +11,9 @@ import type {
   RunStatus,
 } from "../store/sessions";
 import { defineTool } from "./define";
+import { capJson, HIGH_SIGNAL_KINDS } from "./run-data";
 import { plural } from "./shared";
-import { ToolError } from "./types";
+import { type ToolContext, ToolError } from "./types";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -66,13 +67,19 @@ const RESULT_LABEL: Record<Result, string> = {
 };
 
 /** A run as the model reads it: names, not codes; times as ISO; no token counts. */
-function describeRun(r: RunRow) {
+export function describeRun(r: RunRow) {
   const trigger = r.trigger ? findTrigger(r.trigger) : null;
   const result = resultOf(r.status, r.outcome, Boolean(r.prUrl));
+  const merged = Boolean(r.prUrl && r.prMergedAt);
   return {
     runId: r.runId,
     result,
-    resultLabel: RESULT_LABEL[result],
+    // A merged pull request is done: never tell the user it still needs review or a merge.
+    resultLabel:
+      result === "pr_opened" && merged
+        ? "Fixed, pull request opened and already merged"
+        : RESULT_LABEL[result],
+    pullRequestState: r.prUrl ? (merged ? "merged" : "open or closed") : null,
     status: r.status,
     live: r.status === "running" || r.status === "paused",
     outcome: r.outcome,
@@ -101,16 +108,89 @@ function describeRun(r: RunRow) {
   };
 }
 
-const describeEvent = (e: RunEventRow) => ({
-  seq: e.seq,
-  at: e.at.toISOString(),
-  step: e.step,
-  kind: e.kind,
-  title: e.title,
-  status: e.status,
-  ms: e.ms,
-  ...(e.attempt && e.attempt > 1 ? { attempt: e.attempt } : {}),
-});
+/** Most of one step's payload a runs_get result carries; runs_details carries the full record. */
+const STEP_DATA_CHARS = 900;
+
+const describeEvent = (e: RunEventRow) => {
+  // An attempt's patch is long and is read with runs_details; here only what it says it did.
+  const data =
+    e.data && e.kind === "attempt"
+      ? { summary: (e.data as { summary?: unknown }).summary }
+      : e.data;
+  return {
+    seq: e.seq,
+    at: e.at.toISOString(),
+    step: e.step,
+    kind: e.kind,
+    title: e.title,
+    status: e.status,
+    ms: e.ms,
+    ...(e.attempt && e.attempt > 1 ? { attempt: e.attempt } : {}),
+    ...(data && Object.keys(data).length
+      ? { data: capJson(data, STEP_DATA_CHARS) }
+      : {}),
+  };
+};
+
+/** One run by id, 'live' or 'latest', or a ToolError the model can act on. */
+export async function resolveRun(
+  run: string,
+  ctx: ToolContext,
+  latestFinished = false,
+  pr?: number,
+): Promise<RunRow> {
+  // A pull request number and no run id: the newest run about that pull request.
+  if (pr !== undefined && (run === "latest" || run === "live")) {
+    const list = await ctx.store.listRuns(ctx.userId, {
+      pr,
+      results: run === "live" ? ["running", "paused"] : undefined,
+      limit: 10,
+    });
+    const found = latestFinished
+      ? (list.runs.find((r) => r.finishedAt) ?? list.runs[0])
+      : list.runs[0];
+    if (!found)
+      throw new ToolError(
+        "not_found",
+        `Rox has no run about pull request #${pr}`,
+        {
+          hint: `Say there is no Rox run for PR #${pr}. Do not guess one. repo_info shows the pull request itself and its checks.`,
+          retryable: false,
+        },
+      );
+    return found;
+  }
+  if (run === "live" || run === "latest") {
+    const list = await ctx.store.listRuns(ctx.userId, {
+      results: run === "live" ? ["running", "paused"] : undefined,
+      limit: latestFinished ? 10 : 1,
+    });
+    const found =
+      run === "latest" && latestFinished
+        ? (list.runs.find((r) => r.finishedAt) ?? list.runs[0])
+        : list.runs[0];
+    if (!found)
+      throw new ToolError(
+        "not_found",
+        run === "live" ? "No run is going on right now" : "Rox has no runs yet",
+        {
+          hint:
+            run === "live"
+              ? "Say nothing is running. runs_query with since: today shows what ran earlier."
+              : "Say there are no runs yet.",
+          retryable: false,
+        },
+      );
+    return found;
+  }
+  const found = await ctx.store.getRun(ctx.userId, run);
+  if (!found)
+    throw new ToolError("not_found", `No run with id "${run}"`, {
+      hint: "Use a runId exactly as runs_query returned it.",
+      retryable: false,
+    });
+  return found;
+}
 
 /** "today", "24h", "7d", "30d", or an ISO date: the start of the window. */
 function sinceDate(since: string | undefined): Date | undefined {
@@ -262,13 +342,26 @@ export const runsGet = defineTool({
   description:
     "Reads one run in detail: its status, what started it, what it concluded, the pull request it opened, why it failed, and its steps in order. " +
     "Pass a runId from runs_query, or 'live' for the run going on right now, or 'latest' for the most recent one. " +
-    "For 'what is it doing now' on a live run, call it again with afterSeq set to the last step seq you saw, to get only the new steps. Do not call it in a loop to watch a run: the user can open the run, which updates by itself.",
+    "Steps that found or decided something (diagnosis, findings, gates, checks, the judge's review, the pull request) carry a short `data` excerpt. " +
+    "For 'what is it doing now' on a live run, call it again with afterSeq set to the last step seq you saw, to get only the new steps. Do not call it in a loop to watch a run: the user can open the run, which updates by itself. " +
+    "To EXPLAIN a run (root cause, files and lines, Semgrep findings, how to fix, why it stopped), use runs_details instead: it returns the full record.",
   input: z.object({
     run: z
       .string()
       .min(1)
       .max(200)
-      .describe("A runId, or 'live', or 'latest'."),
+      .optional()
+      .describe(
+        "A runId exactly as runs_query returned it, or 'live', or 'latest' (the default). Never a made-up id.",
+      ),
+    pr: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        "A pull request number: reads the newest run about it, when you have no runId.",
+      ),
     afterSeq: z
       .number()
       .int()
@@ -294,40 +387,13 @@ export const runsGet = defineTool({
         ? "Read the latest run"
         : "Read the run",
   async run(input, ctx) {
-    let run: RunRow | null;
-    if (input.run === "live" || input.run === "latest") {
-      const list = await ctx.store.listRuns(ctx.userId, {
-        results: input.run === "live" ? ["running", "paused"] : undefined,
-        limit: 1,
-      });
-      run = list.runs[0] ?? null;
-      if (!run)
-        throw new ToolError(
-          "not_found",
-          input.run === "live"
-            ? "No run is going on right now"
-            : "Rox has no runs yet",
-          {
-            hint:
-              input.run === "live"
-                ? "Say nothing is running. runs_query with since: today shows what ran earlier."
-                : "Say there are no runs yet.",
-            retryable: false,
-          },
-        );
-    } else {
-      run = await ctx.store.getRun(ctx.userId, input.run);
-      if (!run)
-        throw new ToolError("not_found", `No run with id "${input.run}"`, {
-          hint: "Use a runId exactly as runs_query returned it.",
-          retryable: false,
-        });
-    }
+    const run = await resolveRun(input.run ?? "latest", ctx, false, input.pr);
     const events = await ctx.store.listRunEvents(
       ctx.userId,
       run.runId,
       input.afterSeq ?? 0,
       input.steps ?? 25,
+      HIGH_SIGNAL_KINDS,
     );
     const firstShown = events[0]?.seq ?? run.lastSeq + 1;
     return {

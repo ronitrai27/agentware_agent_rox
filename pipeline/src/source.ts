@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import { isDemoRepo } from "./demo";
 import { docker, ensureVolume, IMAGE } from "./docker";
 import { cacheDir, labDir } from "./env";
 import { gitAuthHeader, readToken } from "./github";
@@ -72,19 +73,27 @@ export async function checkout(
   base: string | null,
   run: string,
 ) {
-  const token = await readToken(repo);
-  const header = ["-c", `http.extraHeader=${gitAuthHeader(token)}`];
   const cache = path.join(cacheDir, "repos", `${repo.replace("/", "__")}.git`);
-  if (!existsSync(cache)) {
-    await mkdir(path.dirname(cache), { recursive: true });
-    await git(["init", "--bare", cache]);
+  if (isDemoRepo(repo)) {
+    // Quick Judge Mode: the commits were made locally from the bundled app (demo.ts); no GitHub.
+    if (!existsSync(cache))
+      throw new Error(
+        "The demo commits were not prepared (pipeline/src/demo.ts)",
+      );
+  } else {
+    const token = await readToken(repo);
+    const header = ["-c", `http.extraHeader=${gitAuthHeader(token)}`];
+    if (!existsSync(cache)) {
+      await mkdir(path.dirname(cache), { recursive: true });
+      await git(["init", "--bare", cache]);
+    }
+    const url = `https://github.com/${repo}.git`;
+    await git(
+      [...header, "fetch", "--force", url, head, ...(base ? [base] : [])],
+      cache,
+      300_000,
+    );
   }
-  const url = `https://github.com/${repo}.git`;
-  await git(
-    [...header, "fetch", "--force", url, head, ...(base ? [base] : [])],
-    cache,
-    300_000,
-  );
   // Named refs, so a clone of the cache is sure to carry both commits.
   await git(["update-ref", `refs/rox/${run}/head`, head], cache);
   if (base) await git(["update-ref", `refs/rox/${run}/base`, base], cache);
@@ -229,7 +238,13 @@ async function walk(dir: string, depth: number, base = dir): Promise<string[]> {
 
 /** The lab's fixtures for a repository, if there are any. */
 export const fixturesDir = (repo: string) =>
-  path.join(labDir, "fixtures", repo.replace("/", "__"));
+  path.join(
+    labDir,
+    "fixtures",
+    // The bundled demo app is a copy of Testing_SRE_Demo_App: it runs with the same fixtures.
+    isDemoRepo(repo) ? DEMO_FIXTURES : repo.replace("/", "__"),
+  );
+const DEMO_FIXTURES = "ronitrai27__Testing_SRE_Demo_App";
 
 /** What the repository contains, so each check knows whether it applies. Read on the host. */
 export async function readFacts(

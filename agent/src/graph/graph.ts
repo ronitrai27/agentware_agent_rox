@@ -22,6 +22,7 @@ import type { AgentConfig } from "../../../src/lib/agent-config";
 import { costUsd } from "../../../src/lib/models";
 import { langchainTools } from "../tools";
 import type { ToolServices } from "../tools/types";
+import { type Compaction, contextFor, summarySection } from "./compaction";
 import { LimitReached, type Limits } from "./events";
 import { sanitize } from "./nodes/sanitize";
 import { buildSystemPrompt } from "./prompt";
@@ -47,6 +48,8 @@ export type Turn = ToolServices & {
   reserve: (usd: number) => Promise<{ ok: boolean; leftUsd: number }>;
   modelCalls: number;
   toolCalls: number;
+  /** The chat's latest summary of older turns, read once when the turn starts. */
+  compaction?: Compaction | null;
 };
 
 /** Tokens one reply used. Reasoning that a provider counts separately is billed as output. */
@@ -76,10 +79,14 @@ async function model(
     throw new LimitReached(
       `Stopped after ${turn.limits.maxModelCalls} model calls in one turn. Ask again, or break the job into smaller steps.`,
     );
+  // Older turns as a summary, the last ones word for word (see compaction.ts).
+  const context = contextFor(state.messages, turn.compaction);
+  const earlier = context.summary ? summarySection(context.summary) : "";
   // The cap is hard: the most this call could cost must still fit, or it is not made.
   const worst = costUsd(
     turn.modelId,
-    JSON.stringify(state.messages).length / 3 + FIXED_INPUT_TOKENS,
+    (JSON.stringify(context.messages).length + earlier.length) / 3 +
+      FIXED_INPUT_TOKENS,
     turn.outputCap,
   );
   const { ok, leftUsd } = await turn.reserve(worst);
@@ -88,13 +95,14 @@ async function model(
       `Stopped by the budget: about $${Math.max(0, leftUsd).toFixed(2)} is left for today, and the next step could pass it. Raise it in Settings > Agent, or wait until midnight UTC.`,
     );
   const llm = turn.model.bindTools?.(langchainTools) ?? turn.model;
-  const system = buildSystemPrompt({
-    today: new Date().toISOString().slice(0, 10),
-    ...turn.config,
-  });
+  const system =
+    buildSystemPrompt({
+      today: new Date().toISOString().slice(0, 10),
+      ...turn.config,
+    }) + earlier;
   try {
     const reply = await llm.invoke(
-      [new SystemMessage(system), ...state.messages],
+      [new SystemMessage(system), ...context.messages],
       { signal: runtime.signal },
     );
     const used = usageOf(reply as AIMessage);

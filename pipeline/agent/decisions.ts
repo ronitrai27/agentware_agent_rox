@@ -53,7 +53,10 @@ export type Decide = (
   questions: Question[],
 ) => Promise<Decision>;
 
-const TIMEOUT_MS = 15_000;
+/** Per try. The API usually answers in under 3 s; a slow answer still beats the fallback. */
+const TIMEOUT_MS = 30_000;
+/** A timeout, a network error, a 429 or a 5xx is tried once more; a 4xx is not. */
+const TRIES = 2;
 
 /** The Decisions API always uses this model, whatever model the agents run on. */
 export const DECISIONS_MODEL = "gpt-6-luna";
@@ -69,23 +72,36 @@ export const decisionsFor =
     if (!apiKey)
       throw new Error("the Decisions API needs an OpenAI key (setup guide)");
     const t0 = Date.now();
-    const res = await fetch("https://api.openai.com/v1/decisions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ model: DECISIONS_MODEL, input, questions }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    const json = (await res.json()) as {
+    type Body = {
       answers?: Record<string, unknown>[];
       usage?: { input_tokens?: number };
       error?: { message?: string };
     };
-    if (!res.ok)
+    let res: Response | null = null;
+    let json: Body = {};
+    for (let attempt = 1; ; attempt++) {
+      try {
+        res = await fetch("https://api.openai.com/v1/decisions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ model: DECISIONS_MODEL, input, questions }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        json = (await res.json().catch(() => ({}))) as Body;
+        const transient = res.status === 429 || res.status >= 500;
+        if (!transient || attempt >= TRIES) break;
+      } catch (error) {
+        // A timeout or a dropped connection: once more, then the caller's fallback.
+        if (attempt >= TRIES) throw error;
+      }
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+    if (!res?.ok)
       throw new Error(
-        `decisions ${res.status}: ${json.error?.message ?? JSON.stringify(json).slice(0, 200)}`,
+        `decisions ${res?.status}: ${json.error?.message ?? JSON.stringify(json).slice(0, 200)}`,
       );
     const answers: Record<string, Answer> = {};
     for (const a of json.answers ?? []) {

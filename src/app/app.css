@@ -1,0 +1,230 @@
+/* Controls and setup guide for the signed-in app. Imported by the Home layout. */
+
+/* In Tailwind's components layer, so utility classes such as md:hidden win. */
+@layer components {
+  /* ---------- App controls: buttons, fields, menus ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4em;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      opacity 0.15s ease;
+  }
+
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  .btn-primary {
+    background: #2f7d4f;
+    border-color: #246440;
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background: #28703f;
+  }
+
+  .btn-danger {
+    background: #fff;
+    border-color: rgb(180 68 58 / 0.5);
+    color: #9a352c;
+  }
+
+  .btn-danger:hover:not(:disabled) {
+    background: #fbf0ee;
+    border-color: #b4443a;
+  }
+
+  .btn-secondary {
+    background: #fff;
+    border-color: rgb(43 58 48 / 0.28);
+    color: var(--ink);
+    box-shadow: 0 1px 1px rgb(43 58 48 / 0.06);
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: #f7f8f5;
+    border-color: rgb(43 58 48 / 0.36);
+  }
+
+  .btn-quiet {
+    color: var(--ink-soft);
+  }
+
+  .btn-quiet:hover:not(:disabled) {
+    background: rgb(43 58 48 / 0.06);
+  }
+
+  .field {
+    border: 1px solid rgb(43 58 48 / 0.28);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--ink);
+    transition:
+      border-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+
+  .field:hover {
+    border-color: rgb(43 58 48 / 0.42);
+  }
+
+  .field:focus-visible,
+  .field[aria-expanded="true"] {
+    outline: none;
+    border-color: var(--ink);
+    box-shadow: 0 0 0 3px rgb(43 58 48 / 0.1);
+  }
+
+  .btn:focus-visible,
+  .focusable:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  .menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    border: 1px solid rgb(43 58 48 / 0.26);
+    border-radius: 8px;
+    background: #fff;
+    box-shadow:
+      0 12px 32px -8px rgb(43 58 48 / 0.22),
+      0 2px 6px rgb(43 58 48 / 0.06);
+    overflow: hidden;
+    opacity: 0;
+    transform: scale(0.98) translateY(-3px);
+    transition:
+      opacity 0.13s ease,
+      transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+      display 0.16s allow-discrete,
+      overlay 0.16s allow-discrete;
+  }
+
+  .menu:popover-open {
+    display: flex;
+    flex-direction: column;
+    opacity: 1;
+    transform: none;
+  }
+
+  @starting-style {
+    .menu:popover-open {
+      opacity: 0;
+      transform: scale(0.98) translateY(-3px);
+    }
+  }
+
+  /* ---------- Setup guide ---------- */
+  .setup-fill {
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.1, 1);
+  }
+
+  .setup-fill[data-done="true"] {
+    transform: none;
+  }
+
+  /* The line between two checkpoints fills once the upper one is done. */
+  .setup-rail {
+    transform: scaleY(0);
+    transform-origin: top;
+    transition: transform 0.5s cubic-bezier(0.4, 0, 0.1, 1) 0.18s;
+  }
+
+  .setup-rail[data-done="true"] {
+    transform: none;
+  }
+
+  .setup-check {
+    stroke-dasharray: 14;
+    stroke-dashoffset: 14;
+    transition: stroke-dashoffset 0.3s ease-out 0.08s;
+  }
+
+  .setup-check[data-done="true"] {
+    stroke-dashoffset: 0;
+  }
+
+  .reveal {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+      grid-template-rows 0.32s cubic-bezier(0.25, 0.8, 0.2, 1),
+      opacity 0.22s ease;
+  }
+
+  .reveal[data-open="true"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  /* Room for focus rings, which overflow: hidden would cut off. */
+  .reveal > div {
+    min-height: 0;
+    overflow: hidden;
+    margin: 0 -4px;
+    padding: 0 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn,
+    .field,
+    .menu,
+    .setup-fill,
+    .setup-rail,
+    .setup-check,
+    .reveal {
+      transition: none;
+    }
+  }
+
+  /* ---------- Sidebar ---------- */
+  .mode-button {
+    border: 1px solid #1d2921;
+    border-radius: 7px;
+    background: linear-gradient(180deg, #37483d, #2b3a30);
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
+  }
+
+  .mode-button:hover {
+    background: linear-gradient(180deg, #3f5246, #2f4035);
+  }
+
+  .mode-button[data-on="true"] {
+    border-color: #246440;
+    background: linear-gradient(180deg, #378c5a, #2f7d4f);
+  }
+
+  .mode-button[data-on="true"]:hover {
+    background: linear-gradient(180deg, #3d9863, #338655);
+  }
+
+  .repo-box {
+    border: 1px dashed rgb(47 125 79 / 0.55);
+    border-radius: 8px;
+    background: linear-gradient(120deg, #cfe6d6, #eef5ea 70%);
+  }
+
+  .repo-box[data-connected="true"] {
+    border-color: #7fc39a;
+    background: linear-gradient(120deg, #23352a, #2f7d4f 115%);
+  }
+}

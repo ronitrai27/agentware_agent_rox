@@ -1,4 +1,4 @@
-// U5: better code tools for the agents, read-only, every answer capped.
+﻿// U5: better code tools for the agents, read-only, every answer capped.
 //   search_code      text or regex, whole word, case, folder, file glob, context lines, every JS/TS
 //                    extension plus JSON, SQL, YAML, Markdown, GraphQL, Prisma, CSS, HTML
 //   find_symbol      where a function, class, type or constant is defined
@@ -22,7 +22,7 @@ type Run = ToolRuntime<unknown, typeof AgentContext>;
 // --- the index, loaded once per run
 
 const cache = new Map<string, { mtime: number; index: Index }>();
-async function indexOf(run: string): Promise<Index | null> {
+export async function indexOf(run: string): Promise<Index | null> {
   const file = path.join(runDir(run), "agent2", "index-head.json");
   try {
     const m = (await stat(file)).mtimeMs;

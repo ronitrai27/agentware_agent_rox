@@ -1,4 +1,4 @@
-// The final report of a run, sent to the app the user chose in Connections (Slack today,
+﻿// The final report of a run, sent to the app the user chose in Connections (Slack today,
 // Telegram later). Called by the graph's report node, which is code: every run that ends with a
 // pull request or an honest stop is reported, whatever the models did. The model never writes
 // or sends this message, and nothing in the repository can choose where it goes.
@@ -51,7 +51,7 @@ const SENDERS: Record<ReportTarget["to"], Sender> = {
         ? `Warning: the change contains text aimed at AI agents (${r.injections.join(", ")}); it was ignored.`
         : "",
       r.security?.length
-        ? `Security findings in this change:\n${r.security.map((s) => `• ${escapeSlackMrkdwn(s)}`).join("\n")}`
+        ? `Security findings in this change:\n${r.security.map((s) => `â€¢ ${escapeSlackMrkdwn(s)}`).join("\n")}`
         : "",
     ].filter(Boolean);
     const sent = await slack.postFixReport({
@@ -72,10 +72,10 @@ const SENDERS: Record<ReportTarget["to"], Sender> = {
     if (!telegram) throw new Error("TELEGRAM_BOT_TOKEN is not set");
     const headline =
       r.status === "pr_opened"
-        ? "✅ Rox opened a verified fix"
+        ? "âœ… Rox opened a verified fix"
         : r.status === "escalated"
-          ? "⚠️ Rox fixed it, but the pull request could not be opened"
-          : "🛑 Rox stopped without a fix";
+          ? "âš ï¸ Rox fixed it, but the pull request could not be opened"
+          : "ðŸ›‘ Rox stopped without a fix";
     const pr = telegramPrLink(
       r.prUrl,
       r.prNumber ? `Pull request #${r.prNumber}` : "Open the pull request",
@@ -92,7 +92,7 @@ const SENDERS: Record<ReportTarget["to"], Sender> = {
         ? `<b>Checks passed:</b> ${tg(r.checksPassed.join(", "))}`
         : "",
       r.security?.length
-        ? `<b>Security findings in this change:</b>\n${r.security.map((x) => `• ${tg(x)}`).join("\n")}`
+        ? `<b>Security findings in this change:</b>\n${r.security.map((x) => `â€¢ ${tg(x)}`).join("\n")}`
         : "",
       r.injections.length
         ? `<b>Warning:</b> the change contains text aimed at AI agents (${tg(r.injections.join(", "))}); it was ignored.`
@@ -121,7 +121,7 @@ export async function sendReport(
   report: RunReport,
   send: Sender = SENDERS[target.to],
   /** The trace marker that makes it once per run. A start note has its own, so it never blocks the final report. */
-  marker: "report.sent" | "note.sent" = "report.sent",
+  marker: "report.sent" | "note.sent" | "merge.note" = "report.sent",
 ): Promise<boolean> {
   const done = (await readEvents(report.run)).some((e) => e.kind === marker);
   if (done) return true;
@@ -154,6 +154,99 @@ export async function sendReport(
 }
 
 /**
+ * Merge PR is on and the fix was accepted: asks the user's report app before Rox merges. The
+ * buttons carry only the run id; who may press them is decided where the press arrives (the
+ * workspace or chat that the run's owner connected). Returns where it was posted, or null.
+ */
+export async function sendMergeApprovalRequest(
+  target: ReportTarget,
+  a: {
+    run: string;
+    repo: string;
+    pr: { number: number; url: string };
+    hours: number;
+  },
+): Promise<string | null> {
+  const prLink = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(
+    a.pr.url,
+  )
+    ? a.pr.url
+    : null;
+  const why = `Every check passed and the reviewer accepted the fix. Merge PR is on in Settings > Agent, so Rox asks before it merges. No answer in ${a.hours} hours leaves the pull request open.`;
+  if (target.to === "telegram") {
+    const telegram = telegramFromEnv();
+    if (!telegram) throw new Error("TELEGRAM_BOT_TOKEN is not set");
+    const sent = await telegram.sendMessage({
+      chatId: target.channel,
+      html: [
+        `<b>${tg(`Merge ${a.repo} #${a.pr.number}?`)}</b>`,
+        tg(why),
+        telegramPrLink(prLink ?? undefined, "Open the pull request"),
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      buttons: [
+        { text: "âœ… Approve and merge", data: `merge:a:${a.run}` },
+        { text: "âœ– Reject", data: `merge:r:${a.run}` },
+      ],
+      signal: AbortSignal.timeout(15_000),
+    });
+    return `${sent.chatId}/${sent.messageId}`;
+  }
+  const slack = slackFromEnv();
+  if (!slack) throw new Error("SLACK_BOT_TOKEN is not set");
+  const sent = await slack.postMessage({
+    channel: target.channel,
+    text: `Merge ${a.repo} #${a.pr.number}?`,
+    blocks: [
+      {
+        type: "header",
+        text: {
+          type: "plain_text",
+          text: `Merge ${a.repo} #${a.pr.number}?`.slice(0, 150),
+        },
+      },
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: escapeSlackMrkdwn(why) },
+      },
+      {
+        type: "actions",
+        block_id: "rox_merge",
+        elements: [
+          {
+            type: "button",
+            action_id: "rox_merge_approve",
+            style: "primary",
+            text: { type: "plain_text", text: "Approve and merge" },
+            value: a.run,
+          },
+          {
+            type: "button",
+            action_id: "rox_merge_reject",
+            style: "danger",
+            text: { type: "plain_text", text: "Reject" },
+            value: a.run,
+          },
+        ],
+      },
+      ...(prLink
+        ? [
+            {
+              type: "context",
+              elements: [
+                { type: "mrkdwn", text: `<${prLink}|Open the pull request>` },
+              ],
+            },
+          ]
+        : []),
+    ],
+    signal: AbortSignal.timeout(15_000),
+  });
+  return `${sent.channel}/${sent.ts}`;
+}
+
+/**
  * A short note when a run ends without reaching the fix agent's own report: the checks found
  * nothing for Rox to fix, or Rox itself crashed. Same channel, same once-per-run rule.
  */
@@ -161,7 +254,7 @@ export async function sendRunNote(
   target: ReportTarget,
   note: { run: string; headline: string; lines: string[]; link?: string },
   /** "note.sent" for a note at the START of a run, so the final report still goes out. */
-  marker: "report.sent" | "note.sent" = "report.sent",
+  marker: "report.sent" | "note.sent" | "merge.note" = "report.sent",
 ): Promise<boolean> {
   return sendReport(
     target,
@@ -184,7 +277,7 @@ export async function sendRunNote(
           chatId: t.channel,
           html: [
             `<b>${tg(note.headline.slice(0, 200))}</b>`,
-            ...note.lines.map((l) => `• ${tg(l)}`),
+            ...note.lines.map((l) => `â€¢ ${tg(l)}`),
             link,
           ]
             .filter(Boolean)
@@ -198,7 +291,7 @@ export async function sendRunNote(
       const slack = slackFromEnv();
       if (!slack) throw new Error("SLACK_BOT_TOKEN is not set");
       const body = note.lines
-        .map((l) => `• ${escapeSlackMrkdwn(l)}`)
+        .map((l) => `â€¢ ${escapeSlackMrkdwn(l)}`)
         .join("\n");
       const sent = await slack.postMessage({
         channel: t.channel,

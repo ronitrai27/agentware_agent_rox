@@ -69,11 +69,21 @@ export type OAuthState = {
   onRedirect(url: URL): void | Promise<void>;
 };
 
+/** One hosted MCP server's sign-in settings: where it sends the user back, and what Rox is. */
+export type OAuthConfig = {
+  /** A CIMD URL; null makes the SDK register the client dynamically (DCR) instead. */
+  clientMetadataUrl: string | null;
+  redirectUrl: string;
+  metadata: OAuthClientMetadata;
+};
+
 export class RoxOAuthProvider implements OAuthClientProvider {
   readonly clientMetadataUrl?: string;
-  private readonly config = vercelOAuthConfig();
 
-  constructor(private readonly s: OAuthState) {
+  constructor(
+    private readonly s: OAuthState,
+    private readonly config: OAuthConfig = vercelOAuthConfig(),
+  ) {
     if (this.config.clientMetadataUrl)
       this.clientMetadataUrl = this.config.clientMetadataUrl;
   }

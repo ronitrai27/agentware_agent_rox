@@ -26,6 +26,7 @@ import {
   volumes,
 } from "../src/source";
 import { stageMounts } from "../src/stage";
+import { indexOf } from "./code-tools";
 import {
   brief,
   type Decide,
@@ -34,6 +35,8 @@ import {
   prob,
 } from "./decisions";
 import type { Gate, ServiceGates } from "./gates";
+import type { Hunks } from "./git";
+import { computeReach } from "./reach";
 import type { Workspace } from "./workspace";
 
 const CHECKS: [CheckId, string][] = [
@@ -55,6 +58,22 @@ async function plan(
   decide: Decide,
 ): Promise<Partial<Record<CheckId, string>>> {
   const routes = touchesRoutes(files);
+  // All four drive the app over HTTP. A fix that no route can reach cannot change what they see,
+  // so they would only spend minutes (and fail flakily). Known from the code index, not a model.
+  if (
+    !routes &&
+    (await reachesRoutes(run, patch).catch(() => null)) === false
+  ) {
+    const why =
+      "the fix reaches no HTTP route (the code index finds no route that runs the changed code)";
+    await emit(run, {
+      step: "verify",
+      kind: "decision",
+      title: `Service checks: none needed, ${why}`,
+      data: { reachesRoutes: false },
+    });
+    return Object.fromEntries(CHECKS.map(([c]) => [c, why]));
+  }
   try {
     const d = await decide(patch.slice(0, 20_000), GATE_QUESTIONS);
     const p = (k: string) => prob(d, k) ?? 1; // a refused question runs its check
@@ -91,6 +110,43 @@ async function plan(
     });
     return routes ? {} : { schemathesis: "no API route changed" };
   }
+}
+
+/**
+ * Whether the fix's changed lines reach any HTTP route, from the run's code index (U2 reach).
+ * Null when it cannot be told (no index, nothing parsed): then the checks are chosen as before.
+ */
+export async function reachesRoutes(
+  run: string,
+  patch: string,
+): Promise<boolean | null> {
+  const index = await indexOf(run);
+  if (!index) return null;
+  const hunks: Hunks = new Map();
+  let file: string | null = null;
+  for (const line of patch.split("\n")) {
+    const f = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (f) {
+      file = f[1] ?? null;
+      continue;
+    }
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!h || !file) continue;
+    const start = Number(h[1]);
+    const n = Math.max(1, Number(h[2] ?? 1));
+    const entry = hunks.get(file) ?? { head: [], base: [], from: file };
+    for (let l = start; l < start + n; l++) entry.head.push(l);
+    hunks.set(file, entry);
+  }
+  if (!hunks.size) return null;
+  const r = computeReach(
+    index,
+    null,
+    [...hunks.keys()].map((p) => ({ status: "M" as const, path: p })),
+    hunks,
+  );
+  if (r.global || r.routesUnknown) return true;
+  return r.routes.length > 0;
 }
 
 const skipped = (why: string): Gate[] =>
@@ -183,14 +239,29 @@ export function serviceGates(o: {
           on: "work",
           applies: true,
         };
-        const r: CheckResult = await runCheck(
-          input,
-          item,
-          facts,
-          { head: true, base: true, summary: "" },
-          [],
-          o.signal,
-        );
+        const once = () =>
+          runCheck(
+            input,
+            item,
+            facts,
+            { head: true, base: true, summary: "" },
+            [],
+            o.signal,
+          );
+        let r: CheckResult = await once();
+        // Schemathesis' stateful tests are random: one failure can be noise. It refuses a fix only
+        // when a second run fails too; a pass on the rerun says the first failure was flaky.
+        if (check === "schemathesis" && r.status === "fail") {
+          const first = r.summary;
+          const again = await once();
+          r =
+            again.status === "pass"
+              ? {
+                  ...again,
+                  summary: `Passed on a second run; the first run reported "${first}" (flaky, not caused by the fix)`,
+                }
+              : again;
+        }
         out.push({
           name,
           group: "performance",

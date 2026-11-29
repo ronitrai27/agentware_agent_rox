@@ -23,8 +23,50 @@ export type TelegramClient = {
   sendMessage(input: {
     chatId: string;
     html: string;
+    /** One row of inline buttons; each press comes back as a callback with its data. */
+    buttons?: { text: string; data: string }[];
     signal?: AbortSignal;
   }): Promise<{ chatId: string; messageId: number }>;
+  /**
+   * Long-polls for new messages and button presses after `offset` (the poller's own loop). Each
+   * call confirms everything before `offset`, so Telegram stops resending it.
+   */
+  updates(
+    offset: number,
+    timeoutSeconds: number,
+    signal?: AbortSignal,
+  ): Promise<TelegramUpdate[]>;
+  /** Acknowledges a button press, with a short note the user sees. */
+  answerCallback(id: string, text: string): Promise<void>;
+  /** Removes the buttons under a message (after one was pressed). */
+  clearButtons(chatId: string, messageId: number): Promise<void>;
+};
+
+export type TelegramUpdate = {
+  updateId: number;
+  message?: { chat: TelegramChat; text: string; date: number };
+  callback?: {
+    id: string;
+    data: string;
+    chatId: string;
+    messageId: number | null;
+    /** Who pressed it: their name and @username. */
+    from: string;
+  };
+};
+
+const chatName = (c: {
+  id: number;
+  title?: string;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+}) => {
+  const person = [c.first_name, c.last_name].filter(Boolean).join(" ");
+  return (
+    c.title ??
+    (`${person}${c.username ? ` (@${c.username})` : ""}`.trim() || String(c.id))
+  );
 };
 
 type ApiAnswer<T> = { ok: boolean; result?: T; description?: string };
@@ -107,7 +149,7 @@ export function createTelegramClient(token: string): TelegramClient {
         ];
       });
     },
-    async sendMessage({ chatId, html, signal }) {
+    async sendMessage({ chatId, html, buttons, signal }) {
       const sent = await call<{ message_id: number; chat: { id: number } }>(
         "sendMessage",
         {
@@ -116,10 +158,89 @@ export function createTelegramClient(token: string): TelegramClient {
             html.length > MAX_TEXT ? `${html.slice(0, MAX_TEXT - 1)}…` : html,
           parse_mode: "HTML",
           link_preview_options: { is_disabled: true },
+          ...(buttons?.length
+            ? {
+                reply_markup: {
+                  inline_keyboard: [
+                    buttons.map((b) => ({
+                      text: b.text,
+                      callback_data: b.data,
+                    })),
+                  ],
+                },
+              }
+            : {}),
         },
         signal,
       );
       return { chatId: String(sent.chat.id), messageId: sent.message_id };
+    },
+    async updates(offset, timeoutSeconds, signal) {
+      type Raw = {
+        update_id: number;
+        message?: {
+          text?: string;
+          date: number;
+          chat: Parameters<typeof chatName>[0];
+        };
+        callback_query?: {
+          id: string;
+          data?: string;
+          from: { first_name?: string; last_name?: string; username?: string };
+          message?: { message_id: number; chat: { id: number } };
+        };
+      };
+      const raw = await call<Raw[]>(
+        "getUpdates",
+        {
+          offset,
+          timeout: timeoutSeconds,
+          allowed_updates: ["message", "callback_query"],
+        },
+        signal,
+      );
+      return raw.map((u) => {
+        const m = u.message;
+        const q = u.callback_query;
+        return {
+          updateId: u.update_id,
+          ...(m?.text
+            ? {
+                message: {
+                  chat: { id: String(m.chat.id), name: chatName(m.chat) },
+                  text: m.text,
+                  date: m.date,
+                },
+              }
+            : {}),
+          ...(q?.data && q.message
+            ? {
+                callback: {
+                  id: q.id,
+                  data: q.data,
+                  chatId: String(q.message.chat.id),
+                  messageId: q.message.message_id,
+                  from:
+                    `${[q.from.first_name, q.from.last_name].filter(Boolean).join(" ")}${q.from.username ? ` (@${q.from.username})` : ""}`.trim() ||
+                    "someone",
+                },
+              }
+            : {}),
+        };
+      });
+    },
+    async answerCallback(id, text) {
+      await call("answerCallbackQuery", {
+        callback_query_id: id,
+        text: text.slice(0, 190),
+      });
+    },
+    async clearButtons(chatId, messageId) {
+      await call("editMessageReplyMarkup", {
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: { inline_keyboard: [] },
+      });
     },
   };
 }
