@@ -1,0 +1,9 @@
+packages:
+  - "."
+  - "agent"
+  - "Tests"
+  - "pipeline"
+
+ignoredBuiltDependencies:
+  - sharp
+  - unrs-resolver
