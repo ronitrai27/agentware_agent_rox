@@ -26,19 +26,24 @@ export type PrRun = {
   /** The Rox user whose repository it is, and the webhook delivery that started it. */
   userId: string;
   eventId: string;
+  /** What started it: a pull request into main (default) or a failed CI check on that PR. */
+  trigger?: "github:pr_main" | "github:failed_ci";
 };
 
 export async function startPrRun(
   r: PrRun,
-): Promise<{ workflowId: string; runId: string }> {
+): Promise<{ workflowId: string; runId: string } | { skipped: string }> {
   const connection = await Connection.connect({ address: ADDRESS });
   try {
     const client = new Client({ connection, namespace: NAMESPACE });
     const workflowId = `lab:${r.repo}#${r.pr}`;
-    // A newer push replaces the run of the same pull request.
+    // A newer push replaces the run of the same pull request. A failed CI check does not: one
+    // push fails several checks, and the run already going checks and fixes that same code.
     try {
       const old = client.workflow.getHandle(workflowId);
       const d = await old.describe();
+      if (d.status.name === "RUNNING" && r.trigger === "github:failed_ci")
+        return { skipped: `a run for PR #${r.pr} is already going` };
       if (d.status.name === "RUNNING") {
         await old.signal(
           "replaced",
@@ -66,7 +71,7 @@ export async function startPrRun(
           fix: true,
           origin: {
             source: "github",
-            trigger: "github:pr_main",
+            trigger: r.trigger ?? "github:pr_main",
             invokedBy: "webhook",
             eventId: r.eventId,
             userId: r.userId,

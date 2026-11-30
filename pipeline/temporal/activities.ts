@@ -723,7 +723,12 @@ export async function labDestroy(
   return at;
 }
 
-export async function labCleanup(input: Pick<LabInput, "run">): Promise<void> {
+export async function labCleanup(
+  input: Pick<LabInput, "run"> & {
+    /** The run goes on without a sandbox (waiting for merge approval): do not end it here. */
+    keepOpen?: boolean;
+  },
+): Promise<void> {
   // The app stages Verify started for each attempt, in case a crash left one behind.
   for (let n = 1; n <= 3; n++) await destroyRun(`${input.run}-svc${n}`);
   const removed = await destroyRun(input.run);
@@ -738,7 +743,8 @@ export async function labCleanup(input: Pick<LabInput, "run">): Promise<void> {
     data: removed,
   });
   // Only when nothing recorded the end before (a crashed lab case): never leave a run "running".
-  await finishRun(input.run, "failed", "the run ended without saying how");
+  if (!input.keepOpen)
+    await finishRun(input.run, "failed", "the run ended without saying how");
 }
 
 // --- The pipeline agent: language gate, code index, check plan, its checks, security hunt.
@@ -1050,11 +1056,11 @@ export async function mergeAwait(a: MergeAsk): Promise<void> {
   await emit(a.run, {
     step: "publish",
     kind: "merge.awaiting",
-    title: `Waiting for a human to approve merging #${a.pr.number} (Merge PR is on in Settings > Agent)${
+    title: `Approval needed: merge pull request #${a.pr.number}? Approve or Reject here${
       a.report
         ? asked
-          ? `; asked in ${a.report.to} too`
-          : `; asking in ${a.report.to} failed: ${String(askError).slice(0, 120)}`
+          ? ` or in ${a.report.to}`
+          : ` (asking in ${a.report.to} failed: ${String(askError).slice(0, 120)})`
         : ""
     }`,
     status: "running",

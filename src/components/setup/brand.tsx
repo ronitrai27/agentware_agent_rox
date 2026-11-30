@@ -8,7 +8,7 @@ const BRANDS = {
   anthropic: { src: "/claude.svg" },
   google: { src: "/gemini.svg" },
   docker: { src: "/docker.svg" },
-  daytona: { src: "/Icon%20512x512.png", fill: true },
+  daytona: { src: "/daytona.png", fill: true },
   e2b: { src: "/e2b.jpeg", fill: true },
   slack: { src: "/slack.png" },
   telegram: { src: "/telegram.jpeg", fill: true },

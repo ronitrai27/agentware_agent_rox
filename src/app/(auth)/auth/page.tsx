@@ -52,10 +52,10 @@ export default async function AuthPage({
           className="absolute left-5 top-5 flex items-center gap-2.5 text-ink sm:left-8 sm:top-7"
         >
           <Image
-            src="/brand/rox-logo.png"
+            src="/brand/rox-mark.png"
             alt=""
-            width={32}
-            height={32}
+            width={42}
+            height={42}
             className="rounded-lg"
             priority
           />

@@ -353,7 +353,7 @@ export async function labChecks(start: LabStart): Promise<CheckResult[]> {
           fixed.pr
         ) {
           done = true;
-          await cleanup.labCleanup(input);
+          await cleanup.labCleanup({ ...input, keepOpen: true });
           const ask = {
             run: input.run,
             repo: input.repo,

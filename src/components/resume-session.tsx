@@ -21,7 +21,7 @@ export function ResumeSession({ name }: { name: string }) {
     <main className="grid min-h-svh place-items-center bg-paper">
       <Toast message={`Welcome back, ${name}. Opening Home…`} busy />
       <Image
-        src="/brand/rox-logo.png"
+        src="/brand/rox-mark.png"
         alt="Rox"
         width={56}
         height={56}

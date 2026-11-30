@@ -38,6 +38,8 @@ export type RunView = {
   modelCalls: number;
   dayBudgetUsd: number | null;
   lastSeq: number;
+  /** Merge PR is on and the run waits for a human to Approve or Reject the merge. */
+  awaitingApproval: boolean;
 };
 
 export type RunEventView = {
@@ -54,7 +56,13 @@ export type RunEventView = {
 
 const COLUMNS = `run_id, workflow_id, source, trigger, invoked_by, event_id, repo, pr_number, head_sha,
   title, status, outcome, pr_url, pr_merged_at, reason, model, pr_action, started_at, finished_at,
-  duration_ms, tokens_in, tokens_out, cost_usd, model_calls, day_budget_usd, last_seq`;
+  duration_ms, tokens_in, tokens_out, cost_usd, model_calls, day_budget_usd, last_seq,
+  (finished_at IS NULL AND (
+    SELECT e.kind FROM run_events e
+     WHERE e.run_id = runs.run_id
+       AND e.kind IN ('merge.awaiting', 'merge.rejected', 'merge.expired', 'pr.merged', 'pr.merge_failed')
+     ORDER BY e.seq DESC LIMIT 1
+  ) = 'merge.awaiting') AS awaiting_approval`;
 
 type Row = {
   run_id: string;
@@ -83,6 +91,7 @@ type Row = {
   model_calls: number;
   day_budget_usd: string | null;
   last_seq: number;
+  awaiting_approval: boolean | null;
 };
 
 const view = (r: Row): RunView => ({
@@ -112,6 +121,7 @@ const view = (r: Row): RunView => ({
   modelCalls: r.model_calls,
   dayBudgetUsd: r.day_budget_usd === null ? null : Number(r.day_budget_usd),
   lastSeq: r.last_seq,
+  awaitingApproval: r.awaiting_approval === true,
 });
 
 /** The running (or paused) run, if any, and the last few runs. */

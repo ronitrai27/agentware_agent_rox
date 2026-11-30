@@ -961,12 +961,12 @@ function MergeApproval({
         Merge pull request #{data.number}?
       </p>
       <p className="mt-0.5 text-[12px] text-ink/75">
-        Every check passed and the reviewer accepted the fix. Merge PR is on, so
-        Rox waits for you
+        Every check passed and the reviewer accepted the fix. Approve to merge
+        it now, or Reject to leave it open
         {data.until
-          ? ` until ${new Date(data.until).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+          ? ` (waits until ${new Date(data.until).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })})`
           : ""}
-        . The same question is in your report app.
+        .
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button
@@ -1011,6 +1011,11 @@ function MergeApproval({
 
 /** The status to show: a run whose agent gave up or hit trouble did not succeed. */
 export function shownStatus(run: RunView): { label: string; cls: string } {
+  if (run.awaitingApproval)
+    return {
+      label: "Approval",
+      cls: "bg-amber-50 text-amber-800 border-amber-300",
+    };
   if (run.status === "succeeded" && run.outcome === "gave_up")
     return { label: "Gave up", cls: "bg-red-50 text-red-800 border-red-200" };
   if (run.status === "succeeded" && run.outcome === "infra")

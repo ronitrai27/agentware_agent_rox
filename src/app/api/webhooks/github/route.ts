@@ -7,23 +7,52 @@ import {
   validSignature,
 } from "@/lib/github-webhook";
 import { reportTarget } from "@/lib/report-connections";
-import { startPrRun } from "@/lib/rox-runs";
+import { type PrRun, startPrRun } from "@/lib/rox-runs";
 import { recordEvent, replacedBecause, short } from "@/lib/webhook-ledger";
 
 export const dynamic = "force-dynamic";
 
-/** The Rox user whose setup points at this repository, or null. */
+/** The Rox user whose setup points at this repository, and the triggers they turned on. */
 async function roxUser(installation: unknown, repo: string) {
   try {
-    const { rows } = await db().query<{ user_id: string }>(
-      `SELECT user_id FROM user_setup
+    const { rows } = await db().query<{ user_id: string; triggers: string[] }>(
+      `SELECT user_id, triggers FROM user_setup
         WHERE repo_installation_id = $1 AND lower(repo) = lower($2)`,
       [installation, repo],
     );
-    return rows[0]?.user_id ?? null;
+    return rows[0] ?? null;
   } catch {
     return null;
   }
+}
+
+type PrRef = {
+  number?: number;
+  head?: { sha?: string; ref?: string };
+  base?: { sha?: string; ref?: string };
+};
+
+/** Starts the fix run in the background and logs how that went. Never awaited by the request. */
+function launch(
+  userId: string,
+  run: Omit<PrRun, "report" | "userId">,
+  label: string,
+) {
+  void reportTarget(userId)
+    .catch(() => null)
+    .then((report) => startPrRun({ ...run, report, userId }))
+    .then(
+      (s) =>
+        console.log(
+          "skipped" in s
+            ? `[webhook] did not start Rox for ${label}: ${s.skipped}`
+            : `[webhook] started Rox for ${label}: ${s.workflowId} run ${s.runId}`,
+        ),
+      (error) =>
+        console.error(
+          `[webhook] could not start Rox for ${label} (are Temporal and pnpm temporal:worker running?): ${error instanceof Error ? error.message : error}`,
+        ),
+    );
 }
 
 /** Where GitHub (through the relay) tells Rox what happened. For now it records and logs. */
@@ -62,8 +91,10 @@ export async function POST(request: Request) {
   const repo = p.repository?.full_name ?? null;
   const verdict = decide(event, payload);
   const summary = summarize(event, payload);
-  const userId =
+  const owner =
     verdict.trigger && repo ? await roxUser(p.installation?.id, repo) : null;
+  const userId = owner?.user_id ?? null;
+  const on = (trigger: string) => owner?.triggers.includes(trigger) ?? false;
   const entry = {
     delivery,
     event,
@@ -120,41 +151,64 @@ export async function POST(request: Request) {
   // A pull request into the default branch of a repository a Rox user chose: start the fix run
   // in Temporal. Not awaited: the work runs in the background, never in this request.
   if (verdict.trigger && verdict.kind === "pr_to_default" && userId && repo) {
-    const p = (
+    const p = (payload as { pull_request?: PrRef & { title?: string } })
+      .pull_request;
+    if (!on("github:pr_main"))
+      console.log(
+        "[webhook] PR into main: the trigger is off in Settings > Workflow",
+      );
+    else if (p?.number && p.head?.sha && p.head.ref && p.base?.sha)
+      launch(
+        userId,
+        {
+          repo,
+          pr: p.number,
+          head: p.head.sha,
+          base: p.base.sha,
+          prBranch: p.head.ref,
+          title: p.title ?? null,
+          eventId: delivery,
+          trigger: "github:pr_main",
+        },
+        `PR #${p.number}`,
+      );
+  }
+
+  // A CI check failed on a pull request into main: the same fix run, started by the failure.
+  // A failure with no pull request (a push straight to a branch) has nothing to fix it on.
+  if (verdict.trigger && verdict.kind === "ci_failed" && userId && repo) {
+    const c = (
       payload as {
-        pull_request?: {
-          number?: number;
-          title?: string;
-          head?: { sha?: string; ref?: string };
-          base?: { sha?: string };
-        };
+        check_run?: { name?: string; pull_requests?: PrRef[] };
+        repository?: { default_branch?: string };
       }
-    ).pull_request;
-    if (p?.number && p.head?.sha && p.head.ref && p.base?.sha) {
-      const run = {
-        repo,
-        pr: p.number,
-        head: p.head.sha,
-        base: p.base.sha,
-        prBranch: p.head.ref,
-        title: p.title ?? null,
-      };
-      void reportTarget(userId)
-        .catch(() => null)
-        .then((report) =>
-          startPrRun({ ...run, report, userId, eventId: delivery }),
-        )
-        .then(
-          (s) =>
-            console.log(
-              `[webhook] started Rox for PR #${run.pr}: ${s.workflowId} run ${s.runId}`,
-            ),
-          (error) =>
-            console.error(
-              `[webhook] could not start Rox for PR #${run.pr} (are Temporal and pnpm temporal:worker running?): ${error instanceof Error ? error.message : error}`,
-            ),
-        );
-    }
+    ).check_run;
+    const main = (payload as { repository?: { default_branch?: string } })
+      .repository?.default_branch;
+    const pr = c?.pull_requests?.find((x) => x.base?.ref === main);
+    if (!on("github:failed_ci"))
+      console.log(
+        "[webhook] failed CI: the trigger is off in Settings > Workflow",
+      );
+    else if (!pr?.number || !pr.head?.sha || !pr.head.ref || !pr.base?.sha)
+      console.log(
+        `[webhook] failed CI: no open pull request into ${main} for this check, nothing to fix on`,
+      );
+    else
+      launch(
+        userId,
+        {
+          repo,
+          pr: pr.number,
+          head: pr.head.sha,
+          base: pr.base.sha,
+          prBranch: pr.head.ref,
+          title: `CI failed: ${c?.name ?? "check"}`,
+          eventId: delivery,
+          trigger: "github:failed_ci",
+        },
+        `failed CI on PR #${pr.number}`,
+      );
   }
 
   // Answer at once. The work itself runs in the background, never in this request.

@@ -1,28 +1,21 @@
 import Link from "next/link";
 
+/** The Rox mark (same as public/brand/rox-logo.svg): three stacked bars and a status dot. */
 export function RoxMark({ className }: { className?: string }) {
   return (
     <svg
       className={className}
-      viewBox="0 0 64 64"
+      viewBox="0 0 36 48"
       role="img"
       aria-label="Rox"
-      width="28"
+      width="21"
       height="28"
+      fill="#14532D"
     >
-      <circle
-        cx="32"
-        cy="32"
-        r="29"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="3"
-      />
-      <path
-        d="M32 10 L38 32 L32 54 L26 32 Z M10 32 L32 26 L54 32 L32 38 Z"
-        fill="currentColor"
-        opacity=".85"
-      />
+      <path d="M0 7.5H30L36 13.5V16.5H5Q0 16.5 0 11.5V7.5Z" />
+      <path d="M0 28.5H30L36 22.5V19.5H5Q0 19.5 0 24.5V28.5Z" />
+      <path d="M12 31.5H22L28 37.5V40.5H17Q12 40.5 12 35.5V31.5Z" />
+      <rect x="30.5" y="34.5" width="5.5" height="6" rx="1.5" />
     </svg>
   );
 }

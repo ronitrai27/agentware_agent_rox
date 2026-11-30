@@ -62,7 +62,7 @@ export function StartingAgent() {
     <main className="grid min-h-svh place-items-center bg-paper px-6">
       <div className="w-full max-w-xs">
         <Image
-          src="/brand/rox-logo.png"
+          src="/brand/rox-mark.png"
           alt="Rox"
           width={48}
           height={48}
