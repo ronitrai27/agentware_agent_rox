@@ -26,7 +26,7 @@ it reports to Slack or Telegram and waits for you to approve the merge.
 
 ---
 
-## Judge setup (about 5 minutes)
+## Judge setup (~5–10 minutes first-time setup)
 
 Quick Judge Mode runs the **real pipeline on your machine**, against a bundled demo app (`tests/app/demo-app`). It needs
 no GitHub, Sentry or Slack account. Nothing leaves your machine except calls to the model API: demo runs have no pull
@@ -35,9 +35,10 @@ request branch, no publish target and no report channel.
 ### 1. Prerequisites
 
 - Node.js 20.19+ (or 22.13+, 24+) and pnpm 10 (`npm i -g pnpm@10`)
-- Docker Desktop, running
-- Temporal CLI: `brew install temporal`, `winget install Temporal.TemporalCLI`, or https://temporal.io/setup
-- An OpenAI API key
+- Docker Desktop, running (`linux/amd64` — tested on Windows/Linux x64; **not tested on macOS**)
+- Temporal CLI: `winget install Temporal.TemporalCLI`, `brew install temporal`, or https://temporal.io/setup
+- An OpenAI API key (required — also powers the Decisions API `gpt-6-luna` for input guard and routing). Add an
+  Anthropic API key if you want to select Claude models.
 
 ### 2. Install and configure
 
@@ -46,7 +47,7 @@ pnpm install
 cp .env.example .env
 ```
 
-In `.env`, fill in only the **Quick Judge Mode** block at the top:
+In `.env`, fill in the **Quick Judge Mode** block at the top:
 
 - `SESSION_SECRET`, `ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `ROX_APP_DB_PASSWORD`, `ROX_AGENT_DB_PASSWORD`: run this
   once per value:
@@ -55,7 +56,8 @@ In `.env`, fill in only the **Quick Judge Mode** block at the top:
   ```
 - Put the two database passwords into `DATABASE_OWNER_URL` and `DATABASE_URL` (replace `<POSTGRES_PASSWORD>` and
   `<ROX_APP_DB_PASSWORD>`).
-- `OPENAI_API_KEY`: your key.
+- `OPENAI_API_KEY`: your key (required).
+- `ANTHROPIC_API_KEY` (under **Optional**): needed only if you select a Claude model in the setup guide.
 
 Leave everything under **Live mode only** empty.
 
@@ -64,8 +66,14 @@ Leave everything under **Live mode only** empty.
 ```bash
 pnpm db:up            # Postgres in Docker, bound to 127.0.0.1
 pnpm db:migrate       # tables, roles and row-level security
-pnpm --dir pipeline image   # one-time build of the rox-sandbox image (a few minutes)
+pnpm --dir pipeline image   # one-time build of rox-sandbox:1 (downloads Node, apt, Python, Semgrep, Schemathesis, Trivy DB, Stryker)
 ```
+
+> **Platform note:** The sandbox image uses `linux/amd64` security binaries and has not been tested on macOS. If you are
+> building on Apple Silicon / ARM64, build with `--platform linux/amd64` (requires x86_64 emulation/Rosetta):
+> ```bash
+> docker build --platform linux/amd64 -t rox-sandbox:1 pipeline/sandbox
+> ```
 
 ### 4. Run Rox (three terminals)
 
@@ -78,7 +86,12 @@ pnpm dev              # the app at http://localhost:3000
 ### 5. Try it
 
 1. Open http://localhost:3000 and click **Quick Judge Mode**.
-2. In the setup guide, select **any given model** from the list for both agents and save.
+2. Walk through the setup guide:
+   - **Repository:** click **Connect repository** (uses the bundled `Testing_SRE_Demo_App`).
+   - **Models:** select any model below for both **Brain agent** and **Sub agents**, then click **Save models**:
+     - **OpenAI** (works with `OPENAI_API_KEY`): `GPT-6 Sol`, `GPT-6 Luna`, `GPT-5.4 mini`, `GPT-4.1 mini` *(Cheap — used for Trap Pack and demo runs)*
+     - **Anthropic** (also requires `ANTHROPIC_API_KEY` in `.env`): `Claude Opus 5.5`, `Claude Sonnet 5.5`
+   - **Sandbox & Report:** verify Docker, then click **Continue** on the report step.
 3. Open **Trap packs**:
    - **Run the pipeline end to end:** Demo PR run, Demo CI failure and Demo Sentry error. Each takes about 3 to 8
      minutes and opens live in the run sheet, with the kill switch at the top.
