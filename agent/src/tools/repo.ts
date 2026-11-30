@@ -6,16 +6,16 @@ import type {
   PullSummary,
 } from "../integrations/github";
 import type { RunList } from "../store/sessions";
+import { humanTime } from "../time";
 import { defineTool } from "./define";
 import { githubTarget, plural } from "./shared";
+import { resolveWindow, type TimeWindow, WINDOW_WORDS } from "./window";
 
 const reason = (r: PromiseRejectedResult) =>
   r.reason instanceof Error ? r.reason.message : String(r.reason);
 
 /** The Rox GitHub App's bot account, as it appears as a pull request author. */
 const ROX_BOT = `${process.env.GITHUB_APP_SLUG?.trim() || "rox-watchdog"}[bot]`;
-
-const WINDOWS = { "24h": 1, "7d": 7, "30d": 30, "90d": 90 } as const;
 
 export const repoInfo = defineTool({
   name: "repo_info",
@@ -24,12 +24,13 @@ export const repoInfo = defineTool({
     "Reads everything about the connected GitHub repository in one call: name, default branch, languages, last push, the default branch's checks, open pull requests with their checks, recent commits, " +
     "AND activity in a time window: pull requests opened, merged and closed, how many of them Rox (its GitHub App bot) opened and how many of those were merged, commits pushed, and the pull requests Rox's runs opened. " +
     'Use it for any question about the repo, its pull requests, commits, CI state, or what Rox has contributed ("how many PRs has Rox made", "how many got merged"). ' +
+    "For today, pass window: today (the user's own day); 24h reaches into yesterday. activity.roxPullRequests.list holds only Rox's pull requests opened or merged in the window; openPullRequests is every open one, whenever it was opened, so never count it as the window's. " +
     "It cannot see GitHub issues (no Issues permission) and does not read file contents. It does not work in Quick Judge Mode (demo app).",
   input: z.object({
     window: z
-      .enum(["24h", "7d", "30d", "90d"])
+      .string()
       .optional()
-      .describe("The activity window. Default 30d."),
+      .describe(`The activity window: ${WINDOW_WORDS}. Default 30d.`),
   }),
   risk: "read",
   timeoutMs: 30_000,
@@ -37,8 +38,10 @@ export const repoInfo = defineTool({
   async run(input, ctx) {
     const { client, target } = await githubTarget(ctx);
     const warnings: string[] = [];
-    const window = input.window ?? "30d";
-    const since = new Date(Date.now() - WINDOWS[window] * 86_400_000);
+    const timeZone = ctx.timeZone ?? "UTC";
+    const window = resolveWindow(input.window, timeZone, "30d");
+    // "all": from the start; GitHub caps the lists at 100 anyway.
+    const since = window.since ?? new Date(0);
 
     const repo = await client.getRepo(target); // if this fails, the whole tool fails with the reason
     const [
@@ -123,7 +126,14 @@ export const repoInfo = defineTool({
             : null,
       })),
       recentCommits: commits.status === "fulfilled" ? commits.value : [],
-      activity: activity(window, since, allPulls, windowCommits, roxRuns),
+      activity: activity(
+        window,
+        since,
+        timeZone,
+        allPulls,
+        windowCommits,
+        roxRuns,
+      ),
       warnings,
       limits: [
         "GitHub issues are not visible: the Rox GitHub App has no Issues permission.",
@@ -154,8 +164,9 @@ type Settled<T> = PromiseSettledResult<T>;
 
 /** Counts in code, so the model never has to add up a list. */
 function activity(
-  window: string,
+  window: TimeWindow,
   since: Date,
+  timeZone: string,
   pulls: Settled<PullDetail[]>,
   commits: Settled<{ sha: string }[]>,
   runs: Settled<RunList>,
@@ -173,21 +184,31 @@ function activity(
     openNow: list.filter((p) => p.state === "open").length,
   });
   const runList = runs.status === "fulfilled" ? runs.value : null;
+  const now = new Date();
+  const local = (at: string | null) =>
+    at ? humanTime(new Date(at), timeZone, now) : null;
   return {
-    window,
+    window: window.label,
+    ...(window.note ? { windowNote: window.note } : {}),
     since: since.toISOString(),
     pullRequests: all ? count(all) : null,
     roxBot: ROX_BOT,
     roxPullRequests: rox
       ? {
           ...count(rox),
-          list: rox.slice(0, 10).map((p) => ({
-            number: p.number,
-            title: p.title,
-            state: p.state,
-            createdAt: p.createdAt,
-            url: p.url,
-          })),
+          // Only the window's, so a pull request from an earlier day is never read as this one's.
+          list: rox
+            .filter((p) => inWindow(p.createdAt) || inWindow(p.mergedAt))
+            .slice(0, 10)
+            .map((p) => ({
+              number: p.number,
+              title: p.title,
+              state: p.mergedAt ? "merged" : p.state,
+              createdAt: p.createdAt,
+              createdLocal: local(p.createdAt),
+              ...(p.mergedAt ? { mergedLocal: local(p.mergedAt) } : {}),
+              url: p.url,
+            })),
         }
       : null,
     otherBots: all

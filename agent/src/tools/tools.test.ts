@@ -244,8 +244,14 @@ test("runs_query lists live runs, and says what else ran when nothing matches", 
         ?.pullRequestOpened,
       "https://github.com/acme/shop/pull/14",
     );
-  const bad = await call("runs_query", { since: "last tuesday" });
-  assert.equal(bad.ok === false && bad.error.kind, "invalid_input");
+  // A window it cannot read is not a failed step: the default is used and the model is told.
+  const odd = await call("runs_query", { since: "last tuesday" });
+  assert.equal(odd.ok, true);
+  if (odd.ok)
+    assert.match(
+      (odd.output as { windowNote: string }).windowNote,
+      /not understood, so 7d was used/,
+    );
 });
 
 test("runs_get reads the live run with its steps, and only new steps after a seq", async () => {

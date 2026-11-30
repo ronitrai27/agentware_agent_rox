@@ -113,7 +113,7 @@ export function ToolSteps({ steps }: { steps: Step[] }) {
   // A Task: while it runs, the title is the step Rox is on; once done, what it did.
   const current = steps.find((s) => s.status === "running");
   const title = current
-    ? `${current.title}â€¦`
+    ? `${current.title}…`
     : `Researched in ${steps.length} ${steps.length === 1 ? "step" : "steps"}${
         failed > 0 ? `, ${failed} failed` : ""
       }`;

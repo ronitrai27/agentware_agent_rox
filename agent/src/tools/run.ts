@@ -21,6 +21,40 @@ export function describeIssues(error: z.ZodError): string {
   return parts.join("; ");
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Arguments that fail the schema only in optional fields are not worth a failed step: those fields
+ * are left out (the tool uses its default) and the model is told which ones and why. A bad
+ * required field still fails, with the reason. Returns null when nothing can be saved.
+ */
+export function repairInput(
+  schema: z.ZodType,
+  raw: unknown,
+  error: z.ZodError,
+): { data: unknown; ignored: string[] } | null {
+  const shape = (schema as { shape?: Record<string, z.ZodType> }).shape;
+  if (!shape || !isObject(raw)) return null;
+  const bad = new Map<string, string>();
+  for (const issue of error.issues) {
+    const key = issue.path[0];
+    if (typeof key !== "string" || !(key in shape)) return null;
+    if (!shape[key].safeParse(undefined).success) return null; // required: cannot drop it
+    if (!bad.has(key)) bad.set(key, issue.message);
+  }
+  if (!bad.size) return null;
+  const kept = { ...raw };
+  for (const key of bad.keys()) delete kept[key];
+  const again = schema.safeParse(kept);
+  if (!again.success) return null;
+  const ignored = [...bad].map(
+    ([key, why]) =>
+      `'${key}' was ${JSON.stringify(raw[key]).slice(0, 60)}, which this tool does not take (${why}); it was left out and the default used`,
+  );
+  return { data: again.data, ignored };
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -66,7 +100,15 @@ export async function runTool(
   const started = Date.now();
   const elapsed = () => Date.now() - started;
 
-  const parsed = def.input.safeParse(rawInput);
+  const first = def.input.safeParse(rawInput);
+  const repaired = first.success
+    ? null
+    : repairInput(def.input, rawInput, first.error);
+  const parsed = first.success
+    ? first
+    : repaired
+      ? { success: true as const, data: repaired.data }
+      : first;
   if (!parsed.success) {
     return failure(
       new ToolError(
@@ -120,7 +162,13 @@ export async function runTool(
       def.run(parsed.data, { ...ctx, signal }),
       stopped,
     ]);
-    const clean = redactValue(output ?? null);
+    const shown =
+      repaired && isObject(output)
+        ? { ignoredArguments: repaired.ignored, ...output }
+        : repaired
+          ? { ignoredArguments: repaired.ignored, result: output ?? null }
+          : output;
+    const clean = redactValue(shown ?? null);
     let summary = "";
     try {
       summary = def.summarize

@@ -30,6 +30,8 @@ export type SubStep = {
   status: "running" | "done" | "error";
   output?: string;
   durationMs?: number | null;
+  /** Set when the step loaded an Agent Skill: which one, and which of its files. */
+  skill?: { name: string; file: string; description: string };
 };
 
 /** A tool that ran a subagent (integration_query): which app, what it was asked, its own steps. */
@@ -335,6 +337,13 @@ export function buildTurns(state: ChatState): ChatTurn[] {
             title: str(d.title) || str(d.name),
             status: "running",
           };
+          const skill = d.skill as Record<string, unknown> | undefined;
+          if (skill && typeof skill === "object" && str(skill.name))
+            sub.skill = {
+              name: str(skill.name),
+              file: str(skill.file) || "SKILL.md",
+              description: str(skill.description),
+            };
           parent.subagent.steps.push(sub);
         }
         if (d.phase === "finished") {

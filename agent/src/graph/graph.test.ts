@@ -217,9 +217,12 @@ test("an unknown tool and bad arguments are answered, not crashed on", async (t)
     completed.map((e) => e.data.ok),
     [false, false],
   );
-  assert.match(String(completed[0]?.data.output), /not found/);
+  // Parallel calls may finish in any order.
+  const byName = (name: string) =>
+    completed.find((e) => e.data.name === name)?.data;
+  assert.match(String(byName("does_not_exist")?.output), /not found/);
   assert.equal(
-    (completed[1]?.data.error as { kind: string }).kind,
+    (byName("plan_update")?.error as { kind: string }).kind,
     "invalid_input",
   );
 });

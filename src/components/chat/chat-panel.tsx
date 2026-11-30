@@ -168,7 +168,11 @@ export function ChatPanel({
       const res = await fetch(`/api/chat/${sessionId}/turns`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: body }),
+        body: JSON.stringify({
+          text: body,
+          // So "today" and the times Rox gives are in the person's own day.
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        }),
       });
       if (res.ok) return;
       dispatch({ type: "sendFailed" });
@@ -287,7 +291,7 @@ export function ChatPanel({
         <div className="shrink-0 pt-3">
           {reconnecting && (
             <output className="mb-2 block px-2 text-[12px] text-ink-muted">
-              Connection lost. Reconnectingâ€¦
+              Connection lost. Reconnecting…
             </output>
           )}
           {chat.note && (

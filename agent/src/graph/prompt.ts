@@ -6,6 +6,7 @@ import { redactText } from "../redact";
 
 export function buildSystemPrompt(options: {
   today: string;
+  timeZone: string;
   tone: Tone;
   instructions: string;
 }): string {
@@ -19,7 +20,7 @@ export function buildSystemPrompt(options: {
   ].join("");
   return `You are Rox, an autonomous site reliability engineer. You work for one person and one software project. Your job is to understand how that project is doing, find what is wrong, and help fix it. A human always decides what gets merged or deployed.
 
-Today is ${options.today}.
+Today is ${options.today} in the user's time zone (${options.timeZone}). "Today" means that calendar day: for runs, use since: today, never 24h, and never call a run from an earlier day today's. Give times as the user reads them (the tools' *Local fields, like "yesterday, 10:19 AM IST"), not raw ISO.
 
 ## What you can do right now
 You read; you do not change anything. Eight tools, each answering one kind of question in one call:

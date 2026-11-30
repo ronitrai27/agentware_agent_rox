@@ -34,6 +34,7 @@ import {
   type Store,
   type StoredEvent,
 } from "./store/sessions";
+import { serverTimeZone, validTimeZone } from "./time";
 
 export { NotFoundError };
 
@@ -60,6 +61,8 @@ export function createRox(deps: RoxDeps) {
   /** The running turns of each user: together they share the day's budget. */
   const spending = new Map<string, Set<Turn>>();
   const feed = new EventEmitter().setMaxListeners(0);
+  /** The last time zone each user's browser sent, for turns that come without one (Slack, Telegram). */
+  const zones = new Map<string, string>();
 
   /** The subagent model from the setup guide. Any problem with it falls back to the main model. */
   async function subagentModel(userId: string, outputCap: number) {
@@ -80,6 +83,7 @@ export function createRox(deps: RoxDeps) {
     modelId: string | null,
     text: string,
     signal: AbortSignal,
+    timeZone: string,
   ) {
     const live = (event: LiveEvent) => void feed.emit(sessionId, event);
     let turn: Turn | undefined;
@@ -122,6 +126,7 @@ export function createRox(deps: RoxDeps) {
         store,
         github: deps.github,
         docker: deps.docker,
+        timeZone,
         model: await deps.models(userId, modelId, outputCap),
         modelId,
         subagent: await subagentModel(userId, outputCap),
@@ -201,7 +206,16 @@ export function createRox(deps: RoxDeps) {
     store,
 
     /** Starts a turn and returns at once; the turn keeps running if the browser goes away. */
-    async startTurn(userId: string, sessionId: string, text: string) {
+    async startTurn(
+      userId: string,
+      sessionId: string,
+      text: string,
+      /** The browser's IANA zone. Anything invalid is ignored. */
+      timeZone?: unknown,
+    ) {
+      const sent = validTimeZone(timeZone);
+      if (sent) zones.set(userId, sent);
+      const zone = sent ?? zones.get(userId) ?? serverTimeZone();
       const chat = await store.getSession(userId, sessionId);
       if (!chat) throw new NotFoundError();
       if (running.has(sessionId)) throw new BusyError();
@@ -225,6 +239,7 @@ export function createRox(deps: RoxDeps) {
           modelId,
           text,
           controller.signal,
+          zone,
         ).finally(() => running.delete(sessionId));
         return { turnId: turn.id };
       } catch (error) {

@@ -259,7 +259,7 @@ export function Composer({
               <TooltipContent>
                 {dictate.supported
                   ? dictate.listening
-                    ? "Listeningâ€¦ click to stop"
+                    ? "Listening… click to stop"
                     : "Dictate"
                   : "Voice input is not supported in this browser"}
               </TooltipContent>

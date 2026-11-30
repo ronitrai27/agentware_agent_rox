@@ -286,6 +286,6 @@ export const connectionsList = defineTool({
     const connected = list.filter((c) => c.status === "connected").length;
     const errors = list.filter((c) => c.status === "error").length;
     const on = (output as { triggersOn?: number }).triggersOn ?? 0;
-    return `${connected} of ${list.length} connected${errors ? `, ${errors} with an error` : ""} Â· ${on} ${on === 1 ? "trigger" : "triggers"} on`;
+    return `${connected} of ${list.length} connected${errors ? `, ${errors} with an error` : ""} · ${on} ${on === 1 ? "trigger" : "triggers"} on`;
   },
 });

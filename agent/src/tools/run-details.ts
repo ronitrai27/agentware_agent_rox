@@ -304,7 +304,7 @@ export const runsDetails = defineTool({
       buildRecord(events, run.runId).then(fit),
       run.prUrl ? livePullRequest(run.prUrl, ctx) : null,
     ]);
-    const described = describeRun(run);
+    const described = describeRun(run, ctx.timeZone);
     // Where the pull request stands NOW. The run only records a merge Rox did itself; a person
     // merging on GitHub is only known from GitHub.
     const mergedAt =
@@ -331,6 +331,6 @@ export const runsDetails = defineTool({
       changes: unknown[];
       checks: unknown[];
     };
-    return `${o.run.resultLabel}${o.run.title ? ` Â· ${o.run.title}` : ""} Â· ${o.changes.length} fix attempt${o.changes.length === 1 ? "" : "s"}, ${o.checks.length} check${o.checks.length === 1 ? "" : "s"}`;
+    return `${o.run.resultLabel}${o.run.title ? ` · ${o.run.title}` : ""} · ${o.changes.length} fix attempt${o.changes.length === 1 ? "" : "s"}, ${o.checks.length} check${o.checks.length === 1 ? "" : "s"}`;
   },
 });

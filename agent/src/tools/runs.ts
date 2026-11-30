@@ -10,10 +10,12 @@ import type {
   RunRow,
   RunStatus,
 } from "../store/sessions";
+import { humanTime } from "../time";
 import { defineTool } from "./define";
 import { capJson, HIGH_SIGNAL_KINDS } from "./run-data";
 import { plural } from "./shared";
 import { type ToolContext, ToolError } from "./types";
+import { resolveWindow, WINDOW_WORDS } from "./window";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -66,8 +68,12 @@ const RESULT_LABEL: Record<Result, string> = {
   finished: "Finished",
 };
 
-/** A run as the model reads it: names, not codes; times as ISO; no token counts. */
-export function describeRun(r: RunRow) {
+/**
+ * A run as the model reads it: names, not codes; no token counts. Times come as ISO and, in the
+ * *Local fields, as the user reads them ("yesterday, 10:19 AM IST").
+ */
+export function describeRun(r: RunRow, timeZone = "UTC") {
+  const now = new Date();
   const trigger = r.trigger ? findTrigger(r.trigger) : null;
   const result = resultOf(r.status, r.outcome, Boolean(r.prUrl));
   const merged = Boolean(r.prUrl && r.prMergedAt);
@@ -96,9 +102,12 @@ export function describeRun(r: RunRow) {
     source: r.source,
     pullRequestOpened: r.prUrl,
     pullRequestMergedAt: iso(r.prMergedAt),
+    pullRequestMergedLocal: humanTime(r.prMergedAt, timeZone, now),
     reason: r.reason,
     startedAt: iso(r.startedAt),
+    startedLocal: humanTime(r.startedAt, timeZone, now),
     finishedAt: iso(r.finishedAt),
+    finishedLocal: humanTime(r.finishedAt, timeZone, now),
     durationMs:
       r.durationMs ??
       (r.finishedAt ? null : Date.now() - r.startedAt.getTime()),
@@ -192,36 +201,13 @@ export async function resolveRun(
   return found;
 }
 
-/** "today", "24h", "7d", "30d", or an ISO date: the start of the window. */
-function sinceDate(since: string | undefined): Date | undefined {
-  if (!since || since === "all") return undefined;
-  const now = Date.now();
-  if (since === "today") {
-    const d = new Date();
-    d.setUTCHours(0, 0, 0, 0);
-    return d;
-  }
-  const rel = /^(\d{1,3})(h|d)$/.exec(since);
-  if (rel)
-    return new Date(
-      now - Number(rel[1]) * (rel[2] === "h" ? 3_600_000 : 86_400_000),
-    );
-  const date = new Date(since);
-  if (Number.isNaN(date.getTime()))
-    throw new ToolError(
-      "invalid_input",
-      `'since' must be today, 24h, 7d, 30d, all or an ISO date; got "${since}"`,
-      { hint: "Use 7d for the last week, or an ISO date like 2026-11-01." },
-    );
-  return date;
-}
-
 export const runsQuery = defineTool({
   name: "runs_query",
   group: "runs",
   description:
     "Lists Rox's pipeline runs in a time window, newest first. A run is the work Rox does on its own after an event (a pull request, a failed CI check, a Sentry issue) or when asked in chat: it checks, fixes and may open a pull request. " +
     "Use it for: is anything running now (result live), what failed today (result failed), the runs of PR 12, how many runs Rox did this week, which runs opened a pull request (result pr_opened). " +
+    "When the user says today, pass since: today (their own calendar day). 24h is the last 24 hours and reaches into yesterday: never call its runs today's. Give times from the *Local fields (startedLocal, finishedLocal, pullRequestMergedLocal), not the ISO ones. " +
     "windowTotals always counts EVERY run in the window, whatever the result filter, so use it for counts and to say what else ran. Each run has a result; report that, never the raw status (a run with status succeeded can still have given up, which counts as failed). " +
     "windowTotals.pullRequestsMerged counts runs whose pull request was merged; each run has pullRequestMergedAt. Each run has a runId; pass it to runs_get for its steps. Do NOT use it for pull requests in general (repo_info) or for chat history.",
   input: z.object({
@@ -238,9 +224,7 @@ export const runsQuery = defineTool({
     since: z
       .string()
       .optional()
-      .describe(
-        "Start of the window: today, 24h, 7d, 30d, all, or an ISO date. Default 7d.",
-      ),
+      .describe(`Start of the window: ${WINDOW_WORDS}. Default 7d.`),
     source: z
       .string()
       .optional()
@@ -276,7 +260,9 @@ export const runsQuery = defineTool({
         ? "Look for failed runs"
         : "Look up the runs",
   async run(input, ctx) {
-    const since = sinceDate(input.since ?? "7d");
+    const timeZone = ctx.timeZone ?? "UTC";
+    const window = resolveWindow(input.since, timeZone, "7d");
+    const { since } = window;
     const results = input.result?.length
       ? [...new Set(input.result.flatMap((r) => RESULT_FILTERS[r]))]
       : undefined;
@@ -304,12 +290,13 @@ export const runsQuery = defineTool({
       finishedOther: n("finished"),
     };
     return {
-      window: since ? `since ${since.toISOString()}` : "all time",
+      window: window.label,
+      ...(window.note ? { windowNote: window.note } : {}),
       windowTotals,
       filter: input.result?.length ? input.result : "none",
       matching: list.matching,
       shown: list.runs.length,
-      runs: list.runs.map(describeRun),
+      runs: list.runs.map((r) => describeRun(r, timeZone)),
       ...(list.windowTotal === 0
         ? {
             note: "No run at all in this window. Say exactly that; widen it (since: all) before saying Rox has never run.",
@@ -397,7 +384,7 @@ export const runsGet = defineTool({
     );
     const firstShown = events[0]?.seq ?? run.lastSeq + 1;
     return {
-      run: describeRun(run),
+      run: describeRun(run, ctx.timeZone),
       steps: events.map(describeEvent),
       ...(input.afterSeq === undefined && firstShown > 1
         ? { earlierSteps: firstShown - 1 }

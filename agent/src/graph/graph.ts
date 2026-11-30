@@ -20,6 +20,7 @@ import { ToolNode, toolsCondition } from "@langchain/langgraph/prebuilt";
 import { z } from "zod";
 import type { AgentConfig } from "../../../src/lib/agent-config";
 import { costUsd } from "../../../src/lib/models";
+import { localDate } from "../time";
 import { langchainTools } from "../tools";
 import type { ToolServices } from "../tools/types";
 import { type Compaction, contextFor, summarySection } from "./compaction";
@@ -97,7 +98,9 @@ async function model(
   const llm = turn.model.bindTools?.(langchainTools) ?? turn.model;
   const system =
     buildSystemPrompt({
-      today: new Date().toISOString().slice(0, 10),
+      // Date only (no clock), so the prompt stays the same across the turn's calls and caches.
+      today: localDate(turn.timeZone ?? "UTC"),
+      timeZone: turn.timeZone ?? "UTC",
       ...turn.config,
     }) + earlier;
   try {

@@ -2,6 +2,7 @@
 // and add it here.
 import { ToolMessage } from "@langchain/core/messages";
 import { type ToolRuntime, tool } from "@langchain/core/tools";
+import { z } from "zod";
 import type { Turn } from "../graph/graph";
 import { connectionsList } from "./connections";
 import { integrationQuery } from "./integration";
@@ -40,10 +41,31 @@ const overLimit = (limit: number) => async () => {
   );
 };
 
+/**
+ * The schema LangChain checks before our runner: every field forgives a bad value, so LangChain
+ * never fails a call with its own error. The model still sees the exact same JSON schema
+ * (checked by `pnpm agent:test`), and runTool checks the real one on the raw arguments, dropping
+ * only bad optional fields and saying so.
+ */
+function lenient(schema: z.ZodType): z.ZodType {
+  if (!(schema instanceof z.ZodObject)) return schema;
+  return z.object(
+    Object.fromEntries(
+      Object.entries(schema.shape as Record<string, z.ZodType>).map(
+        ([key, field]) => [key, field.catch(undefined as never)],
+      ),
+    ),
+  );
+}
+
 /** The same tools as LangChain tools, for bindTools and LangGraph's ToolNode. */
 export const langchainTools = roxTools.map((def) =>
   tool(
-    async (input: unknown, runtime: ToolRuntime) => {
+    async (parsedInput: unknown, runtime: ToolRuntime) => {
+      // The model's own arguments, before the lenient schema blanked anything.
+      const input =
+        (runtime as { toolCall?: { args?: unknown } }).toolCall?.args ??
+        parsedInput;
       const { turn } = runtime.context as unknown as { turn: Turn };
       const max = turn.limits.maxToolCalls;
       const allowed = ++turn.toolCalls <= max;
@@ -78,7 +100,7 @@ export const langchainTools = roxTools.map((def) =>
     {
       name: def.name,
       description: def.description,
-      schema: def.input as never,
+      schema: lenient(def.input) as never,
     },
   ),
 );

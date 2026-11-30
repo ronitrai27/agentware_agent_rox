@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import type { BaseMessage } from "@langchain/core/messages";
 import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
+import type { StructuredToolInterface } from "@langchain/core/tools";
 import type { MCPAdapter } from "@langchain/mcp-adapters";
 import type {
   OAuthClientInformationMixed,
@@ -36,6 +37,12 @@ import {
   grafanaOAuthConfig,
   grafanaSecretContext,
 } from "../integrations/grafana-mcp";
+import {
+  argumentList,
+  checkArgs,
+  firstLine,
+  isInputError,
+} from "../integrations/mcp-args";
 import { sentryFromEnv } from "../integrations/sentry";
 import { sentryMcp } from "../integrations/sentry-mcp";
 import {
@@ -45,7 +52,15 @@ import {
   vercelSecretContext,
 } from "../integrations/vercel-mcp";
 import { redactText } from "../redact";
+import {
+  discoveryText,
+  LOAD_SKILL_TOOL,
+  loadSkillTool,
+  type Skill,
+  skillsFor,
+} from "../skills/skills";
 import type { McpOAuthProvider } from "../store/sessions";
+import { humanTime } from "../time";
 import { decryptSecret, encryptSecret } from "../vault";
 import { defineTool } from "./define";
 import { type ToolContext, ToolError } from "./types";
@@ -76,22 +91,20 @@ const RULES = `Rules:
 - End with a short answer: the facts, the IDs, times and links that back them, and what you could not find. No preamble.
 - Write the answer in Markdown: one bullet per item, the item's name in **bold**, its details as a nested list (one fact per line), links as [text](url). No headings, no tables, no code blocks.`;
 
-function guide(source: McpSource, scope: string): string {
-  const today = new Date().toISOString();
-  const how: Record<McpSource, string> = {
-    betterstack: `You answer questions about Better Stack: uptime monitors, heartbeats, incidents (with timelines and comments), on-call schedules, and logs, spans and errors queried with SQL.
-Start with incidents, monitors or heartbeats for uptime questions. For logs and errors: sources, then query_help (or errors_query_help), then query.
-Some tools are not in your list: find them with search_tools, read them with get_tool, and run them with call_read_tool (read tools only).`,
-    sentry: `You answer questions about Sentry errors and performance. You are scoped to the user's connected project; the org and project are already set.
-Start with search_issues for "what is failing", then get_issue_details, get_event_stacktrace or search_issue_events for one issue. Use search_errors, search_logs and search_traces for events over time, and find_releases or get_release_details for "what was deployed".`,
-    vercel: `You answer questions about Vercel: projects, deployments, build logs, and runtime errors and logs.
-Find IDs first when you do not have them: list_teams, then list_projects (pass the teamId). For a failed deploy: list_deployments (state ERROR), then get_deployment_build_logs. For production errors: get_runtime_errors first, then get_runtime_logs. Runtime data goes back at most 7 days. If a call is refused for a team's scope (403, "re-authenticate to this scope"), call authorize_team_access (or authorize_team_sso) with that teamId and give the user the link it returns, as [Approve Vercel team access](link); do not retry before they approve.`,
-    grafana: `You answer questions about Grafana Cloud: metrics (Prometheus/PromQL), logs (Loki/LogQL), traces (Tempo/TraceQL), alert rules, incidents, dashboards and on-call.
-Find data sources first when you need a uid: list_datasources (type prometheus, loki or tempo). Metrics: list_prometheus_metric_names or label values to find the right series, then query_prometheus with a time range. Logs: list_loki_label_names / values, then query_loki_logs with a narrow LogQL selector and a time range. Traces: search_tempo_traces (TraceQL), then get_tempo_trace. Alerts: alerting_rules_read for alert rules and their state (firing, pending, normal), list_alert_groups for active alert groups. Incidents: list_incidents, get_incident. "Is anything firing" means alert rules, not incidents: check alerting_rules_read. Dashboards: search_dashboards, then get_dashboard_summary or get_dashboard_panel_queries.
-Always give the time range you queried. Prefer aggregated queries (rate, count_over_time) over raw dumps.`,
-  };
-  return `${how[source]}
-Connected: ${scope}. Now: ${today}.
+/**
+ * The same short prompt for every app. How to use one app's tools is NOT written here: only the
+ * name and description of the app's skills (skills/<name>/SKILL.md), which load_skill opens.
+ */
+function guide(
+  source: McpSource,
+  scope: string,
+  timeZone: string,
+  skills: Skill[],
+): string {
+  const now = new Date();
+  const discovery = discoveryText(skills);
+  return `You answer questions about ${NAMES[source]} by reading it through its tools.
+Connected: ${scope}. Now: ${humanTime(now, timeZone)} (${timeZone}; ${now.toISOString()}). "Today" and "yesterday" mean the user's days in ${timeZone}.${discovery ? `\n\n${discovery}` : ""}
 
 ${RULES}`;
 }
@@ -273,6 +286,8 @@ export const integrationQuery = defineTool({
       // A tool with a top-level anyOf (Better Stack's `documentation`) would make the model
       // provider refuse the whole request; make every schema a plain object first.
       plainObjectSchemas(tools);
+      // This app's skills, read fresh for each question; a broken skills folder only means none.
+      const skills: Skill[] = await skillsFor(source).catch(() => []);
       if (!tools.length)
         throw new ToolError(
           "unavailable",
@@ -330,34 +345,103 @@ export const integrationQuery = defineTool({
         },
       });
 
-      // Each MCP call becomes a live step in the chat, and its result is capped for the subagent.
+      // Input errors per tool in this run: the first one asks for one corrected retry, the next stops it.
+      const inputErrors = new Map<string, number>();
+      /** An input error in words the subagent can act on, from the tool's own live schema. */
+      const inputError = (name: string, schema: unknown, what: string) => {
+        const n = (inputErrors.get(name) ?? 0) + 1;
+        inputErrors.set(name, n);
+        const args = argumentList(schema);
+        return `Input error in ${name}: ${what}.${args ? `\nIt takes:\n${args}` : ""}\n${
+          n === 1
+            ? `Fix the arguments and call ${name} once more.`
+            : `Do not call ${name} again with guessed arguments: answer with what you have and say what could not be read.`
+        }`;
+      };
+
+      // Each MCP call becomes a live step in the chat. Its arguments are checked against the tool's
+      // own schema first (certain near-misses fixed, bad optional ones left out), errors are cut to
+      // the line that matters, and its result is capped for the subagent.
       const trace = createMiddleware({
         name: "RoxTrace",
         wrapToolCall: async (request, handler) => {
           const call = request.toolCall;
           const stepId = call.id ?? randomUUID();
           const name = call.name;
-          const title = callLine(name, call.args);
+          const schema = (request.tool as { schema?: unknown } | undefined)
+            ?.schema;
+          const isSkill = name === LOAD_SKILL_TOOL;
+          const checked = isSkill ? null : checkArgs(schema, call.args);
+          const args = checked?.ok ? checked.args : call.args;
+          const title = callLine(name, args);
+          // A skill step carries which skill and file, so the chat can show "Used skill <name>".
+          const a = (args ?? {}) as { name?: unknown; file?: unknown };
+          const skill = isSkill
+            ? {
+                name: String(a.name ?? ""),
+                file:
+                  typeof a.file === "string" && a.file ? a.file : "SKILL.md",
+                description:
+                  skills.find((s) => s.name === a.name)?.description ?? "",
+              }
+            : undefined;
           const started = Date.now();
           steps++;
-          await emit({ stepId, phase: "started", name, title });
+          await emit({ stepId, phase: "started", name, title, skill });
           const finish = (ok: boolean, output: string) =>
             emit({
               stepId,
               phase: "finished",
               name,
               title,
+              skill,
               ok,
               output: redactText(output).slice(0, MAX_TRACE_CHARS),
               durationMs: Date.now() - started,
             });
+          const failed = async (text: string) => {
+            await finish(false, text);
+            return new ToolMessage({
+              content: redactText(text).slice(0, 1_500),
+              tool_call_id: call.id ?? stepId,
+              name,
+              status: "error",
+            });
+          };
+
+          // Not sent at all: the app would only refuse it.
+          if (checked && !checked.ok)
+            return failed(
+              inputError(name, schema, checked.problems.join("; ")),
+            );
+          const fixes = checked?.ok ? checked.fixes : [];
           try {
-            const result = await handler(request);
+            const result = await handler(
+              fixes.length
+                ? {
+                    ...request,
+                    toolCall: {
+                      ...call,
+                      args: checked?.ok ? checked.args : call.args,
+                    },
+                  }
+                : request,
+            );
             if (ToolMessage.isInstance(result)) {
-              const text = textOf(result.content);
+              let text = textOf(result.content);
+              if (isSkill && text.startsWith("Error: ")) return failed(text);
+              if (result.status === "error") {
+                const line = firstLine(text);
+                return failed(
+                  isInputError(text) ? inputError(name, schema, line) : line,
+                );
+              }
               if (text.length > MAX_TOOL_CHARS)
-                result.content = `${text.slice(0, MAX_TOOL_CHARS)}… [result cut: ${text.length} characters]`;
-              await finish(result.status !== "error", text);
+                text = `${text.slice(0, MAX_TOOL_CHARS)}… [result cut: ${text.length} characters]`;
+              if (fixes.length)
+                text = `[Arguments adjusted to fit ${name}: ${fixes.join("; ")}]\n${text}`;
+              result.content = text;
+              await finish(true, text);
             } else {
               await finish(true, "");
             }
@@ -365,23 +449,24 @@ export const integrationQuery = defineTool({
           } catch (error) {
             if (error instanceof ToolError && error.kind === "forbidden")
               throw error;
-            const message =
-              error instanceof Error ? error.message : String(error);
-            await finish(false, message);
-            return new ToolMessage({
-              content: `Error: ${redactText(message).slice(0, 500)}`,
-              tool_call_id: call.id ?? stepId,
-              name,
-              status: "error",
-            });
+            const raw = error instanceof Error ? error.message : String(error);
+            const line = firstLine(raw);
+            return failed(
+              isInputError(raw)
+                ? inputError(name, schema, line)
+                : `Error: ${line}`,
+            );
           }
         },
       });
 
       const agent = createAgent({
         model: sub.model,
-        tools,
-        systemPrompt: guide(source, scope),
+        tools: [
+          ...tools,
+          ...(skills.length ? [loadSkillTool(skills)] : []),
+        ] as StructuredToolInterface[],
+        systemPrompt: guide(source, scope, ctx.timeZone ?? "UTC", skills),
         middleware: [
           modelCallLimitMiddleware({
             runLimit: MAX_MODEL_CALLS,

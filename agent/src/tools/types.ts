@@ -53,6 +53,8 @@ export type ToolServices = {
   /** Null when the GitHub App is not configured on this machine. */
   github: GithubClient | null;
   docker: DockerClient;
+  /** The user's IANA time zone (from their browser). Left out: UTC. */
+  timeZone?: string;
 };
 
 /** The model a tool may run a subagent on, with the turn's budget. */

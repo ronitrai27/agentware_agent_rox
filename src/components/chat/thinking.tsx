@@ -14,7 +14,7 @@ import { Markdown } from "./markdown";
 import { useAutoOpen } from "./use-auto-open";
 
 /**
- * Rox's reasoning. While it streams the line says "Thinkingâ€¦" and shimmers, and the text is
+ * Rox's reasoning. While it streams the line says "Thinking…" and shimmers, and the text is
  * open so it can be read as it arrives. When it is done the line says "Thought for 5s" and
  * folds away. Built with Trace and TraceCollapsible.
  */
@@ -27,7 +27,7 @@ export function Thinking({
   live: boolean;
   durationMs: number | null;
 }) {
-  // Count seconds while live, so "Thinkingâ€¦" can be followed by how long it has been.
+  // Count seconds while live, so "Thinking…" can be followed by how long it has been.
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     if (!live) return;
@@ -39,7 +39,7 @@ export function Thinking({
   const [open, setOpen] = useAutoOpen(live);
 
   const title = live
-    ? "Thinkingâ€¦"
+    ? "Thinking…"
     : durationMs === null
       ? "Thought"
       : durationMs < 1000

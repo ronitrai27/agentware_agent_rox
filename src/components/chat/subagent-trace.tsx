@@ -2,16 +2,17 @@
 
 // A subagent at work, drawn live from its `subagent.step` events:
 //
-//   â—Œ Running the Sentry subagent  [Sentry] [MCP]  2 of 3   âŒ„
-//   â”‚ âœ“ Ran search_issues query:"is:unresolved"        â€º
-//   â”‚ âœ“ Ran get_issue_details issueId:"PROJ-12"        â€º
-//   â”‚ â—Œ Running get_event_stacktrace eventId:"â€¦"
+//   ◌ Running the Sentry subagent  [Sentry] [MCP]  2 of 3   ⌄
+//   │ ✓ Used skill sentry-issues                        View ›
+//   │ ✓ Ran search_issues query:"is:unresolved"        ›
+//   │ ◌ Running get_event_stacktrace eventId:"…"
 //
 // Each finished call opens to what the app returned; the subagent's answer closes the list.
 import {
   BotIcon,
   CircleAlertIcon,
   CircleCheckIcon,
+  FileTextIcon,
   LoaderCircleIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -77,7 +78,92 @@ function StatusIcon({ status }: { status: SubStep["status"] }) {
   );
 }
 
+/**
+ * A step that loaded an Agent Skill:   [file] Used skill  sentry-issues  · references/spikes.md   View ›
+ * It opens to what the subagent read, rendered as Markdown.
+ */
+function SkillRow({
+  step,
+  skill,
+}: {
+  step: SubStep;
+  skill: NonNullable<SubStep["skill"]>;
+}) {
+  const running = step.status === "running";
+  const failed = step.status === "error";
+  const isMain = skill.file === "SKILL.md";
+  const line = (
+    <TraceLine
+      status={running ? "running" : failed ? "error" : undefined}
+      title={skill.description || undefined}
+    >
+      <TraceIcon>
+        {running ? (
+          <LoaderCircleIcon className="animate-spin" />
+        ) : failed ? (
+          <CircleAlertIcon />
+        ) : (
+          <FileTextIcon />
+        )}
+      </TraceIcon>
+      <TraceTitle>
+        {running
+          ? "Loading skill"
+          : failed
+            ? "Could not load skill"
+            : "Used skill"}{" "}
+        <span className="font-medium text-foreground">{skill.name}</span>
+        {!isMain && (
+          <span className="font-mono text-[12px]"> · {skill.file}</span>
+        )}
+      </TraceTitle>
+      {!running && step.durationMs != null && (
+        <TraceDescription>{formatDuration(step.durationMs)}</TraceDescription>
+      )}
+      {!running && step.output && (
+        <TraceDescription className="ms-1 underline-offset-2 group-hover/trace-collapsible-trigger:underline">
+          View
+        </TraceDescription>
+      )}
+    </TraceLine>
+  );
+  if (running || !step.output) return line;
+  return (
+    <TraceCollapsible>
+      <TraceCollapsibleTrigger aria-label={`View skill ${skill.name}`}>
+        {line}
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        {failed ? (
+          <p className="text-destructive">{step.output}</p>
+        ) : (
+          <div
+            className={`group/skill relative flex flex-col gap-2 rounded-lg border px-3.5 py-3 ${ACCENT.card}`}
+          >
+            <div className="flex items-center gap-1.5 text-[12px] text-ink-soft">
+              <FileTextIcon aria-hidden="true" className="size-3.5" />
+              <span className="font-mono">
+                skills/{skill.name}/{skill.file}
+              </span>
+              <span className="ms-auto">
+                <CodeBlockCopyButton value={step.output} />
+              </span>
+            </div>
+            {isMain && skill.description && (
+              <p className="text-[12.5px] text-ink-soft">{skill.description}</p>
+            )}
+            <div className="max-h-80 overflow-y-auto pr-1 text-foreground">
+              <Markdown text={step.output} className="text-[13px]" />
+            </div>
+          </div>
+        )}
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+}
+
 function SubStepRow({ step }: { step: SubStep }) {
+  if (step.skill) return <SkillRow step={step} skill={step.skill} />;
   const verb =
     step.status === "running"
       ? "Running"
@@ -170,14 +256,14 @@ export function SubagentTrace({
             {name}
           </Badge>
           <Badge variant="outline" className={ACCENT.badge}>
-            MCP Â· read-only
+            MCP · read-only
           </Badge>
           <TraceDescription>
             {running
               ? count > 0
                 ? `${done} of ${count}`
                 : ""
-              : `${count} ${count === 1 ? "call" : "calls"}${took ? ` Â· ${took}` : ""}`}
+              : `${count} ${count === 1 ? "call" : "calls"}${took ? ` · ${took}` : ""}`}
           </TraceDescription>
         </TraceLine>
       </TraceCollapsibleTrigger>
@@ -192,7 +278,7 @@ export function SubagentTrace({
         )}
         {count === 0 && running && (
           <TraceLine status="running">
-            <TraceTitle>Connecting to {name}â€¦</TraceTitle>
+            <TraceTitle>Connecting to {name}…</TraceTitle>
           </TraceLine>
         )}
         {subagent.steps.map((s) => (
