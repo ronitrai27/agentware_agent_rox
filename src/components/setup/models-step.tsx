@@ -19,7 +19,7 @@ import { StepError } from "./step-error";
 
 type Keys = SetupState["keys"];
 function modelOptions(keys: Keys): Option[] {
-  return MODELS.map((model) => {
+  return MODELS.filter((model) => model.provider !== "google").map((model) => {
     // Once a key is saved we know which models it can use, unless the model was added to
     // Rox after the key was checked: then its list never had the chance to include it.
     const key = keys[model.provider];

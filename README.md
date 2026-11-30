@@ -77,7 +77,7 @@ pnpm dev              # the app at http://localhost:3000
 ### 5. Try it
 
 1. Open http://localhost:3000 and click **Quick Judge Mode**.
-2. In the setup guide, choose **GPT-5.4-mini** for both agents and save.
+2. In the setup guide, select **any given model** from the list for both agents and save.
 3. Open **Trap packs**:
    - **Run the pipeline end to end:** Demo PR run, Demo CI failure and Demo Sentry error. Each takes about 3 to 8
      minutes and opens live in the run sheet, with the kill switch at the top.
