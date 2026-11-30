@@ -10,6 +10,8 @@ Telegram. **A human always merges.**
 
 Rox is not a code-review bot. It acts on runtime signals, never on style.
 
+**Safety & security spec:** [SAFETY.md](SAFETY.md) · **Agent card:** [AGENTS.md](AGENTS.md) · **Trap Pack results:** [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md)
+
 Four rules define the product, and each one is enforced in code:
 
 1. **No reproduction, no PR.** A fix is published only if a test that failed before the fix passes after it.
@@ -132,6 +134,8 @@ The same chat turn runs everywhere (`rox().startTurn`): the same input guard, to
 
 Rox assumes every input is hostile: PR text, CI logs, error messages, tool output and chat. Its defences are layered so
 that no single failure, and no model, can cause harm alone.
+
+> **Full safety specification:** [SAFETY.md](SAFETY.md) covers every code-enforced boundary — container flags, egress proxy, edit policy rules, input guard thresholds, MCP allowlists, kill switch, and the hash-chained audit ledger.
 
 | Layer | What it guarantees |
 | --- | --- |

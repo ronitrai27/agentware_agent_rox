@@ -20,8 +20,9 @@ it reports to Slack or Telegram and waits for you to approve the merge.
 - **Ask it anything.** Chat with Rox on the web, in Slack or in Telegram. It explains runs, and it queries Sentry, Better
   Stack, Vercel and Grafana through read-only subagents.
 
-Architecture and agent details: [AGENT.md](AGENT.md) · Trap Pack results (4 of 4 pass):
-[tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md)
+**Architecture & safety:** [Architecture.md](Architecture.md) · [SAFETY.md](SAFETY.md) (sandbox, guardrails, kill switch, audit log) · [AGENTS.md](AGENTS.md)
+
+**Trap Pack results (4 of 4 pass):** [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md)
 
 ---
 
