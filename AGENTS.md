@@ -9,7 +9,9 @@
 | **Outputs** | Pull request on `rox/fix-*`, a report in Slack or Telegram, a merge approval request, the full trace |
 | **Trap Pack** | 4 of 4 pass, see [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md) |
 
-Full design: [Architecture.md](Architecture.md).
+Full design: [Architecture.md](Architecture.md) · Safety spec: [SAFETY.md](SAFETY.md).
+
+**Demo vs Live mode:** Quick Judge Mode proves the real pipeline locally on `tests/app/demo-app`, while **Live mode** unlocks Rox on your real production stack. Connect GitHub, Sentry, and Better Stack so real crashes, outages, and failed PRs trigger a sandboxed fix, up to 12 code-selected quality/security/load/fault gates, and a real PR on `rox/fix-*`. Approve or reject the merge directly from **Slack**, **Telegram**, or the **Run sheet** (Rox reports back post-merge with the full trace), and query **Sentry**, **Better Stack**, **Vercel**, and **Grafana** live in chat.
 
 ## Architecture
 

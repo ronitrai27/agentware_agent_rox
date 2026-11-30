@@ -102,12 +102,48 @@ pnpm dev              # the app at http://localhost:3000
 
 ---
 
-## Live mode
+## Live mode — unlock the full production loop
 
-Live mode connects your own GitHub repositories and apps. It needs a GitHub App and the keys in the **Live mode only**
-block of `.env.example`: Sentry, Better Stack, Slack, Telegram and Vercel are each optional. For local development,
-webhooks reach your machine through [smee.io](https://smee.io) relays (`SMEE_URL`, `SENTRY_SMEE_URL`,
-`BETTERSTACK_SMEE_URL`), which `pnpm dev` starts for you.
+**Quick Judge Mode** runs the real sandboxed pipeline locally on `tests/app/demo-app` with zero external accounts.
+**Live mode** connects your real repositories and production stack so Rox runs end-to-end automatically:
+
+1. **Production & CI triggers:** Signed webhooks from **GitHub** (PRs targeting `main` and failed CI), **Sentry**
+   (new production errors), and **Better Stack** (uptime incidents via webhook or 1-minute polling) wake the pipeline.
+2. **Autonomous sandboxed fix & verification:** Rox reproduces the failure in an isolated `--network none` Docker
+   sandbox, runs targeted security, quality, load, and fault checks (below), proves a failing test passes `5/5`, and
+   requires an independent Judge review.
+3. **Human approval & merge reporting:** Rox opens a PR on `rox/fix-*`, asks for **Approve / Reject** in the **Run
+   sheet**, **Slack** interactive buttons, or **Telegram** callback buttons, merges only after you approve (up to 24 h),
+   and reports the result back with the full trace and hash-chained audit log.
+4. **Live observability chat:** Ask Rox in Web chat, **Slack**, or **Telegram** — read-only MCP subagents query
+   **Sentry**, **Better Stack**, **Vercel**, and **Grafana** live alongside your run history.
+
+To enable Live mode, sign in with GitHub and fill in the **Live mode only** block of `.env.example` (GitHub App plus
+optional Sentry, Better Stack, Slack, Telegram, and Vercel). For local development, webhooks reach your machine through
+[smee.io](https://smee.io) relays (`SMEE_URL`, `SENTRY_SMEE_URL`, `BETTERSTACK_SMEE_URL`), which `pnpm dev` starts for
+you.
+
+## 12 verification & security checks (chosen by code)
+
+Rox does not run checks blindly or let a prompt skip them. Code analysis (code index, route reach, change profile, and
+the Decisions API in [check-plan.ts](pipeline/agent/check-plan.ts) and [service-gates.ts](pipeline/agent/service-gates.ts))
+decides deterministically which of the 12 checks apply — recording an explicit reason for every skipped check and falling
+back to running checks if analysis is missing:
+
+| # | Check | What it verifies | When it runs |
+| --- | --- | --- | --- |
+| 1 | **Lint + format** (`Biome` / `ESLint` / `Prettier`) | Catches lint, style, and formatting regressions in one pass (no new issues vs base) | When lintable files changed |
+| 2 | **TypeScript** (`tsc`) | Catches cross-file type errors and broken callers | Packages with `tsconfig.json` (when code/tests changed) |
+| 3 | **Tests** (`Vitest` / `Jest`) | Core functional contract; failing tests must confirm `3/3` before and pass `5/5` after | Every non-docs-only change |
+| 4 | **Production build** | Ensures the app compiles and bundles cleanly (`a fix that doesn't build won't ship`) | When a `build` script exists and source code changed |
+| 5 | **Gitleaks** | Scans for hardcoded secrets, tokens, and private keys | **Every run** |
+| 6 | **Semgrep** | SAST scan for unsafe code patterns and vulnerabilities (new findings vs base) | Every non-docs/test-only change |
+| 7 | **OSV-Scanner** | Audits dependencies against baked-in offline vulnerability databases | When dependencies or lockfiles changed |
+| 8 | **Trivy** | Scans Dockerfiles, IaC, and config files that dependency-only scanners miss | When dependency, container, CI, or infra files changed |
+| 9 | **k6** (smoke + load) | Catches broken or slow HTTP endpoints under concurrent load | When server code changed and reaches HTTP routes |
+| 10 | **Performance vs base** (`perf-compare`) | Compares p95 latency of the fix head-to-head against the base commit | When `k6` runs and a base commit exists |
+| 11 | **Schemathesis** | Fuzzes API endpoints against your OpenAPI/Swagger spec to catch 500s and contract bugs | When route, middleware, auth code, or API spec changed |
+| 12 | **Toxiproxy** (fault injection) | Injects network latency and downstream failures to verify overload handling, graceful degradation, and cascading-failure prevention | When changed/reached server code makes outgoing network calls |
 
 ## Honest limits
 
