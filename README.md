@@ -24,6 +24,12 @@ it reports to Slack or Telegram and waits for you to approve the merge.
 
 **Trap Pack results (4 of 4 pass):** [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md)
 
+## Video demo
+
+[![Watch ROX — Autonomous SRE on YouTube](https://img.youtube.com/vi/PEwitLEKqko/hqdefault.jpg)](https://www.youtube.com/watch?v=PEwitLEKqko)
+
+▶ [Watch the full walkthrough on YouTube: ROX — Autonomous SRE](https://www.youtube.com/watch?v=PEwitLEKqko)
+
 ---
 
 ## Judge setup (~5–10 minutes first-time setup)
