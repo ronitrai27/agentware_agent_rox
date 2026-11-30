@@ -145,6 +145,16 @@ const LOCKFILES = new Set([
   "bun.lockb",
   "bun.lock",
 ]);
+/** npm runs these on install or publish, so changing one changes what runs on every machine. */
+export const LIFECYCLE_SCRIPTS = [
+  "preinstall",
+  "install",
+  "postinstall",
+  "prepare",
+  "prepublish",
+  "preprepare",
+  "postprepare",
+];
 const DEP_FIELDS = [
   "dependencies",
   "devDependencies",
@@ -257,9 +267,18 @@ export async function profileChange(o: {
       const changedFields = DEP_FIELDS.filter(
         (x) => JSON.stringify(a[x] ?? null) !== JSON.stringify(b[x] ?? null),
       );
+      // Lifecycle scripts run on every install: a new or changed one is a supply-chain change, not config.
+      const hooks = LIFECYCLE_SCRIPTS.filter(
+        (x) =>
+          ((a.scripts as Record<string, unknown> | undefined)?.[x] ?? null) !==
+          ((b.scripts as Record<string, unknown> | undefined)?.[x] ?? null),
+      );
       if (changedFields.length)
         k("deps", `package.json ${changedFields.join(", ")} changed`);
-      else k("config", "package.json changed outside its dependencies");
+      if (hooks.length)
+        k("deps", `package.json install script ${hooks.join(", ")} changed`);
+      if (!changedFields.length && !hooks.length)
+        k("config", "package.json changed outside its dependencies");
     }
     if (INFRA.test(f))
       k("infra", "a container, CI, deployment or shell script file");

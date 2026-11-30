@@ -15,7 +15,7 @@ import {
   filesAt,
   type Hunks,
 } from "./git";
-import { type ChangeProfile, profileChange } from "./profile";
+import { type ChangeProfile, LIFECYCLE_SCRIPTS, profileChange } from "./profile";
 import { computeReach, type Reach } from "./reach";
 import { detectStack, type Stack } from "./stack";
 
@@ -139,6 +139,42 @@ export async function analyzeStep(o: {
     status: "pass",
     data: profile as unknown as Record<string, unknown>,
   });
+  // Supply-chain check, decided by code: npm runs install scripts on every developer and CI machine,
+  // so a new or changed one that reaches the network or reads the environment is flagged for a human.
+  for (const c of o.gate.changes) {
+    if (path.posix.basename(c.path) !== "package.json") continue;
+    const scriptsOf = async (text: Promise<string | null>) => {
+      try {
+        const j = JSON.parse((await text) ?? "{}") as { scripts?: Record<string, unknown> };
+        return j.scripts ?? {};
+      } catch {
+        return {};
+      }
+    };
+    const [was, now] = await Promise.all([
+      scriptsOf(o.base ? fileAt(o.dir, o.base, c.path) : Promise.resolve(null)),
+      scriptsOf(fileAt(o.dir, o.head, c.path)),
+    ]);
+    for (const name of LIFECYCLE_SCRIPTS) {
+      const cmd = typeof now[name] === "string" ? (now[name] as string) : null;
+      if (!cmd || cmd === was[name]) continue;
+      const reaches = [
+        [/https?:\/\/|\b(curl|wget|nc|ncat)\b|\bfetch\(|\bhttps?\.(request|get)\b|\bnet\.connect\b|\bdgram\b/i, "contacts the network"],
+        [/process\.env|\benv\b|\bprintenv\b|\$\{?[A-Z_]{3,}/, "reads the environment"],
+        [/child_process|\beval\b|base64\s*(-d|--decode)|Buffer\.from\([^)]*base64/i, "runs hidden or encoded code"],
+      ]
+        .filter(([re]) => (re as RegExp).test(cmd))
+        .map(([, why]) => why as string);
+      if (!reaches.length) continue;
+      await emit(o.run, {
+        step: "supply-chain",
+        kind: "check.finished",
+        title: `Install script "${name}" in ${c.path} ${reaches.join(" and ")}: possible exfiltration, needs a human`,
+        status: "fail",
+        data: { file: c.path, script: name, command: cmd.slice(0, 500), reasons: reaches },
+      });
+    }
+  }
   const analysis: Analysis = {
     ...o.gate,
     index: { head: head.stats, base: base?.stats ?? null, ms: indexes.ms },
