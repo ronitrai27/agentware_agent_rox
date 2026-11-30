@@ -121,3 +121,7 @@ scripts/             Dev runner, migrations, local Temporal
 tests/app/demo-app   The bundled demo app for Quick Judge Mode
 tests/trap-pack      Agentware 2026 Trap Pack and RESULTS.md
 ```
+
+## License
+
+MIT — see [LICENSE](LICENSE). (The bundled [Agentware 2026 Trap Pack](tests/trap-pack/README.md) is by Hackathon Raptors under CC BY 4.0.)
