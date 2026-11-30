@@ -1,0 +1,2 @@
+track = "Developer Workflow"
+pitch = "Rox is an autonomous on-call agent that reproduces production and CI failures in a sandbox, proves a fix, and waits for a human to merge."
