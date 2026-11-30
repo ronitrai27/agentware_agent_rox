@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Brand, type BrandId } from "./brand";
 
 const ITEMS: { id: BrandId; name: string; body: string }[] = [
@@ -34,9 +35,16 @@ export function Recommended({ isJudge }: { isJudge: boolean }) {
               <span className="block font-medium text-ink">{item.name}</span>
               <span className="block truncate text-ink-muted">{item.body}</span>
             </span>
-            <span className="text-[13px] text-ink-muted">
-              {isJudge ? "Test mode" : "Soon"}
-            </span>
+            {isJudge ? (
+              <span className="text-[13px] text-ink-muted">Test mode</span>
+            ) : (
+              <Link
+                href="/home/connections"
+                className="focusable rounded text-[13px] font-medium text-ink underline decoration-ink/30 underline-offset-[3px] hover:decoration-ink"
+              >
+                Connect
+              </Link>
+            )}
           </li>
         ))}
       </ul>

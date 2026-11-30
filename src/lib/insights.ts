@@ -2,10 +2,20 @@
 // a part that cannot be read is null, never guessed.
 import type { CheckSummary, PullCounts } from "@agent/integrations/github";
 import { ToolError } from "@agent/tools/types";
-import { withUser } from "./db";
+import { db, withUser } from "./db";
 import { rox } from "./rox";
 
 export const ACTIVITY_DAYS = 14;
+
+export type DbToday = {
+  prsToday: number;
+  prsTotal: number;
+  prsMerged: number;
+  sentryToday: number;
+  sentryTotal: number;
+  alertsToday: number;
+  alertsTotal: number;
+};
 
 export type Insights = {
   github: "connected" | "expired" | "unreachable" | "demo" | "none";
@@ -26,7 +36,54 @@ export type Insights = {
   } | null;
   pulls: PullCounts | null;
   security: { label: string; ok: boolean }[] | null;
+  today?: DbToday;
 };
+
+export async function readTodayStats(userId: string): Promise<DbToday> {
+  try {
+    const { rows } = await db().query<{
+      prs_today: string;
+      prs_total: string;
+      prs_merged: string;
+      sentry_today: string;
+      sentry_total: string;
+      alerts_today: string;
+      alerts_total: string;
+    }>(
+      `SELECT
+         count(*) FILTER (WHERE pr_url IS NOT NULL AND started_at >= date_trunc('day', now() AT TIME ZONE 'UTC')) AS prs_today,
+         count(*) FILTER (WHERE pr_url IS NOT NULL) AS prs_total,
+         count(*) FILTER (WHERE pr_merged_at IS NOT NULL) AS prs_merged,
+         count(*) FILTER (WHERE source = 'sentry' AND started_at >= date_trunc('day', now() AT TIME ZONE 'UTC')) AS sentry_today,
+         count(*) FILTER (WHERE source = 'sentry') AS sentry_total,
+         count(*) FILTER (WHERE source IN ('grafana', 'betterstack') AND started_at >= date_trunc('day', now() AT TIME ZONE 'UTC')) AS alerts_today,
+         count(*) FILTER (WHERE source IN ('grafana', 'betterstack')) AS alerts_total
+       FROM runs
+       WHERE user_id = $1`,
+      [userId],
+    );
+    const r = rows[0];
+    return {
+      prsToday: Number(r?.prs_today ?? 0),
+      prsTotal: Number(r?.prs_total ?? 0),
+      prsMerged: Number(r?.prs_merged ?? 0),
+      sentryToday: Number(r?.sentry_today ?? 0),
+      sentryTotal: Number(r?.sentry_total ?? 0),
+      alertsToday: Number(r?.alerts_today ?? 0),
+      alertsTotal: Number(r?.alerts_total ?? 0),
+    };
+  } catch {
+    return {
+      prsToday: 0,
+      prsTotal: 0,
+      prsMerged: 0,
+      sentryToday: 0,
+      sentryTotal: 0,
+      alertsToday: 0,
+      alertsTotal: 0,
+    };
+  }
+}
 
 const DAY = 86_400_000;
 const LOCKFILE =

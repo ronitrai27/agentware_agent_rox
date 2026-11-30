@@ -122,13 +122,13 @@ function SourceMark({
   if (source === "guardrail")
     return <ShieldCheckIcon className="size-4 text-green-800" />;
   if (source === "mcp" || actorRaw === "agent:chat")
-    return <BotIcon className="size-4 text-ink/70" />;
+    return <BotIcon className="size-4 text-ink" />;
   if (source === "demo")
     return <SparklesIcon className="size-4 text-green-800" />;
   if (source === "web" || actorRaw.startsWith("user:"))
-    return <UserIcon className="size-4 text-ink/60" />;
-  if (source === "cli") return <TerminalIcon className="size-4 text-ink/60" />;
-  return <GlobeIcon className="size-4 text-ink/60" />;
+    return <UserIcon className="size-4 text-ink" />;
+  if (source === "cli") return <TerminalIcon className="size-4 text-ink" />;
+  return <GlobeIcon className="size-4 text-ink" />;
 }
 
 export function AuditTable({
@@ -285,13 +285,14 @@ export function AuditTable({
   };
 
   return (
-    <div className="-my-4 flex min-h-[calc(100svh-5.5rem)] w-full flex-col sm:-my-7">
+    <div
+      style={{ fontFamily: "var(--font-inter), sans-serif" }}
+      className="-my-4 flex min-h-[calc(100svh-5.5rem)] w-full flex-col sm:-my-7"
+    >
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="font-rox text-[22px] font-semibold text-ink">
-              Audit log
-            </h2>
+            <h2 className="text-[22px] font-semibold text-ink">Audit log</h2>
             {chain && (
               <span
                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
@@ -311,7 +312,7 @@ export function AuditTable({
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-[13px] text-ink/60">
+          <p className="mt-0.5 text-[13px] text-ink">
             {entries.length === 0
               ? "No audited events recorded yet."
               : flagged > 0
@@ -350,11 +351,11 @@ export function AuditTable({
               className={`flex shrink-0 items-center gap-2 border-r border-ink/10 px-4 py-2.5 text-[13px] font-medium transition-colors ${
                 tab === t.id
                   ? "bg-white text-ink"
-                  : "text-ink/60 hover:bg-white/60 hover:text-ink"
+                  : "text-ink hover:bg-white/60"
               }`}
             >
               {t.label}
-              <span className="rounded-md bg-ink/8 px-1.5 text-[11px] tabular-nums text-ink/70">
+              <span className="rounded-md bg-ink/8 px-1.5 text-[11px] tabular-nums text-ink">
                 {counts[t.id]}
               </span>
             </button>
@@ -364,7 +365,7 @@ export function AuditTable({
         {/* Toolbar */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
           <label className="relative w-full max-w-xs">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-ink/40" />
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-ink" />
             <input
               value={query}
               onChange={(e) => {
@@ -372,11 +373,11 @@ export function AuditTable({
                 setPage(1);
               }}
               placeholder="Search actions, actors, targets, hashes"
-              className="focusable h-9 w-full rounded-lg border border-ink/15 bg-white pr-3 pl-8 text-[13px] text-ink placeholder:text-ink/40"
+              className="focusable h-9 w-full rounded-lg border border-ink/15 bg-white pr-3 pl-8 text-[13px] text-ink placeholder:text-ink/50"
             />
           </label>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex h-9 items-center gap-2 rounded-lg border border-ink/15 pl-3 text-[13px] text-ink/60">
+            <label className="flex h-9 items-center gap-2 rounded-lg border border-ink/15 pl-3 text-[13px] text-ink">
               Verdict:
               <select
                 value={verdict}
@@ -468,10 +469,10 @@ export function AuditTable({
                             {e.actionLabel}
                           </p>
                           <p
-                            className="mt-0.5 truncate text-[11.5px] text-ink/70"
+                            className="mt-0.5 truncate text-[11.5px] text-ink"
                             title={e.occurredAt}
                           >
-                            <span className="font-mono">{e.type}</span>
+                            <span>{e.type}</span>
                             {" · "}
                             {since(e.occurredAt)}
                           </p>
@@ -486,7 +487,7 @@ export function AuditTable({
                               {e.actor}
                             </p>
                           </div>
-                          <p className="mt-0.5 truncate text-[11.5px] text-ink/70 capitalize">
+                          <p className="mt-0.5 truncate text-[11.5px] text-ink capitalize">
                             {e.source}
                           </p>
                         </td>
@@ -498,7 +499,7 @@ export function AuditTable({
                             {e.target ?? "Account"}
                           </p>
                           <p
-                            className="mt-0.5 truncate text-[11.5px] text-ink/60"
+                            className="mt-0.5 truncate text-[11.5px] text-ink"
                             title={e.detail}
                           >
                             {e.detail}
@@ -510,7 +511,7 @@ export function AuditTable({
                           >
                             {streamMeta.label}
                           </span>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-ink/65">
+                          <p className="mt-0.5 truncate text-[11px] text-ink">
                             {e.hash
                               ? `#${e.seq} · ${e.hash.slice(0, 10)}`
                               : e.runId
@@ -527,7 +528,7 @@ export function AuditTable({
                             {verdictMeta.label}
                           </span>
                           <p
-                            className="mt-0.5 truncate text-[11.5px] text-ink/55"
+                            className="mt-0.5 truncate text-[11.5px] text-ink"
                             title={e.detail}
                           >
                             {e.detail}
@@ -540,7 +541,7 @@ export function AuditTable({
                               setCopied(false);
                               setSelected(e);
                             }}
-                            className="focusable inline-flex h-8 items-center gap-1 rounded border border-green-800/40 bg-white px-3 text-[12px] text-black hover:bg-green-50"
+                            className="focusable inline-flex h-8 items-center gap-1 rounded border border-green-800/40 bg-white px-3 text-[12px] text-ink hover:bg-green-50"
                           >
                             Inspect
                             <ChevronRightIcon className="size-3.5" />
@@ -552,7 +553,7 @@ export function AuditTable({
             </tbody>
           </table>
           {shown.length === 0 && (
-            <div className="grid flex-1 place-items-center px-4 py-12 text-center text-[13px] text-ink/55">
+            <div className="grid flex-1 place-items-center px-4 py-12 text-center text-[13px] text-ink">
               <p className="max-w-md">
                 {entries.length === 0
                   ? "No audit records yet. Actions, guardrails, pipeline gates, and webhooks appear here automatically."
@@ -563,7 +564,7 @@ export function AuditTable({
         </div>
 
         {/* Pagination */}
-        <div className="mt-auto flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-ink/12 bg-paper/40 px-4 py-2.5 text-[12.5px] text-ink/65">
+        <div className="mt-auto flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-ink/12 bg-paper/40 px-4 py-2.5 text-[12.5px] text-ink">
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -581,7 +582,7 @@ export function AuditTable({
               .map((n, i, list) => (
                 <span key={n} className="flex items-center">
                   {i > 0 && n - list[i - 1] > 1 && (
-                    <span className="px-1 text-ink/40">…</span>
+                    <span className="px-1 text-ink">…</span>
                   )}
                   <button
                     type="button"
@@ -658,10 +659,10 @@ export function AuditTable({
                     {STREAM_BADGE[selected.stream].label}
                   </span>
                 </div>
-                <h3 className="mt-2 truncate font-rox text-[17px] font-semibold text-ink">
+                <h3 className="mt-2 truncate text-[17px] font-semibold text-ink">
                   {selected.actionLabel}
                 </h3>
-                <p className="mt-0.5 font-mono text-[11.5px] text-ink/60">
+                <p className="mt-0.5 text-[11.5px] text-ink">
                   {selected.type} ·{" "}
                   {new Date(selected.occurredAt).toLocaleString()}
                 </p>
@@ -670,7 +671,7 @@ export function AuditTable({
                 type="button"
                 aria-label="Close"
                 onClick={() => setSelected(null)}
-                className="btn btn-quiet size-8 px-0"
+                className="btn btn-quiet size-8 px-0 text-ink"
               >
                 <XIcon className="size-4" />
               </button>
@@ -678,34 +679,34 @@ export function AuditTable({
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5 text-[13px]">
               <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-y-2.5 rounded-lg border border-ink/12 bg-paper/40 p-3.5">
-                <dt className="text-ink/55">Actor</dt>
+                <dt className="font-medium text-ink">Actor</dt>
                 <dd className="font-medium text-ink">{selected.actor}</dd>
-                <dt className="text-ink/55">Source</dt>
+                <dt className="font-medium text-ink">Source</dt>
                 <dd className="capitalize text-ink">{selected.source}</dd>
-                <dt className="text-ink/55">Target</dt>
+                <dt className="font-medium text-ink">Target</dt>
                 <dd className="break-all text-ink">
                   {selected.target ?? "Account"}
                 </dd>
-                <dt className="text-ink/55">Summary</dt>
+                <dt className="font-medium text-ink">Summary</dt>
                 <dd className="text-ink">{selected.detail}</dd>
                 {selected.seq !== null && (
                   <>
-                    <dt className="text-ink/55">Chain seq</dt>
-                    <dd className="font-mono text-ink">#{selected.seq}</dd>
+                    <dt className="font-medium text-ink">Chain seq</dt>
+                    <dd className="text-ink">#{selected.seq}</dd>
                   </>
                 )}
                 {selected.hash && (
                   <>
-                    <dt className="text-ink/55">SHA-256</dt>
-                    <dd className="break-all font-mono text-[11.5px] text-ink">
+                    <dt className="font-medium text-ink">SHA-256</dt>
+                    <dd className="break-all text-[11.5px] text-ink">
                       {selected.hash}
                     </dd>
                   </>
                 )}
                 {selected.prevHash && (
                   <>
-                    <dt className="text-ink/55">Prev hash</dt>
-                    <dd className="break-all font-mono text-[11.5px] text-ink/70">
+                    <dt className="font-medium text-ink">Prev hash</dt>
+                    <dd className="break-all text-[11.5px] text-ink">
                       {selected.prevHash}
                     </dd>
                   </>
@@ -743,13 +744,13 @@ export function AuditTable({
 
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <h4 className="text-[12px] font-semibold text-ink/70 uppercase tracking-wide">
+                  <h4 className="text-[12px] font-semibold uppercase tracking-wide text-ink">
                     Redacted payload
                   </h4>
                   <button
                     type="button"
                     onClick={() => void copyPayload(selected)}
-                    className="btn btn-quiet h-7 px-2 text-[12px]"
+                    className="btn btn-quiet h-7 px-2 text-[12px] text-ink"
                   >
                     {copied ? (
                       <>
@@ -764,7 +765,7 @@ export function AuditTable({
                     )}
                   </button>
                 </div>
-                <pre className="max-h-96 overflow-auto rounded-lg border border-ink/15 bg-paper/60 p-3 font-mono text-[12px] leading-relaxed text-ink">
+                <pre className="max-h-96 overflow-auto rounded-lg border border-ink/15 bg-paper/60 p-3 text-[12px] leading-relaxed text-ink">
                   {JSON.stringify(selected.data, null, 2)}
                 </pre>
               </div>

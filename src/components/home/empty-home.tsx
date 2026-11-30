@@ -221,6 +221,11 @@ export function EmptyHome({
   const [insights, setInsights] = useState<Insights | null>(null);
   const [failed, setFailed] = useState(false);
 
+  const pickPrompt = (text: string) => {
+    setDraft(text);
+    setFocus((n) => n + 1);
+  };
+
   // Quick Judge Mode: the demo cards start a real pipeline run and open it in the run sheet.
   const [demoNote, setDemoNote] = useState<string | null>(null);
   const runDemo = async (id: DemoRunId) => {
@@ -232,10 +237,7 @@ export function EmptyHome({
   useEffect(() => {
     if (isJudge) return;
     const cached = readCachedInsights(setup.repo);
-    if (cached) {
-      setInsights(cached);
-      return;
-    }
+    if (cached) setInsights(cached);
     const stop = new AbortController();
     fetch("/api/insights", { signal: stop.signal })
       .then((res) => (res.ok ? res.json() : Promise.reject()))
@@ -243,13 +245,13 @@ export function EmptyHome({
         writeCachedInsights(setup.repo, data);
         setInsights(data);
       })
-      .catch(() => !stop.signal.aborted && setFailed(true));
+      .catch(() => !stop.signal.aborted && !cached && setFailed(true));
     return () => stop.abort();
   }, [isJudge, setup.repo]);
 
   const why = reason(insights, failed);
   const idle = <IdleVector busy={!insights && !failed} />;
-  const { activity, pulls, security } = insights ?? {};
+  const { activity, pulls, security, today } = insights ?? {};
   const passed = security?.filter((c) => c.ok).length ?? 0;
   const missing = security?.filter((c) => !c.ok).map((c) => c.label) ?? [];
   const repo = setup.repo?.split("/").pop() ?? "none";
@@ -402,13 +404,49 @@ export function EmptyHome({
                       idle
                     )}
                   </Box>
-                  <Box demo title="Errors" text="Sample. Connect Sentry">
+                  <Box
+                    title="Sentry errors today"
+                    text={
+                      today
+                        ? `${today.sentryToday} today · ${today.sentryTotal} total tracked`
+                        : "Reading from database…"
+                    }
+                    onClick={() =>
+                      pickPrompt(
+                        "Check Sentry errors today and summarize any new issues or fixes",
+                      )
+                    }
+                  >
                     <ErrorsVector />
                   </Box>
-                  <Box demo title="Deploys" text="Sample. Connect Vercel">
+                  <Box
+                    title="PRs created by Rox today"
+                    text={
+                      today
+                        ? `${today.prsToday} today · ${today.prsTotal} opened, ${today.prsMerged} merged`
+                        : "Reading from database…"
+                    }
+                    onClick={() =>
+                      pickPrompt(
+                        "Show pull requests created by Rox today and their status",
+                      )
+                    }
+                  >
                     <DeploysVector />
                   </Box>
-                  <Box demo title="Alerts" text="Sample. Connect Slack">
+                  <Box
+                    title="Grafana & alerts"
+                    text={
+                      today
+                        ? `${today.alertsToday} today · ${today.alertsTotal} alert runs total`
+                        : "Reading from database…"
+                    }
+                    onClick={() =>
+                      pickPrompt(
+                        "Check Grafana alerts and firing rules right now",
+                      )
+                    }
+                  >
                     <AlertsVector />
                   </Box>
                 </>
