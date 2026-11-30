@@ -170,7 +170,7 @@ export const isSetUp = (state: SetupState, isJudge: boolean) =>
 
 /** The bundled app that Quick Judge Mode works on. */
 export const DEMO_REPO = "demo-app";
-/** What the person sees for the bundled app: a copy of Testing_SRE_Demo_App (pipeline/fixtures/demo-app). */
+/** What the person sees for the bundled app: a copy of Testing_SRE_Demo_App (tests/app/demo-app). */
 export const DEMO_REPO_LABEL = "Testing_SRE_Demo_App";
 export const repoLabel = (repo: string) =>
   repo === DEMO_REPO ? DEMO_REPO_LABEL : repo;

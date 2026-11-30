@@ -1,4 +1,4 @@
-// Quick Judge Mode: the pipeline on the bundled demo app (pipeline/fixtures/demo-app), never on a
+// Quick Judge Mode: the pipeline on the bundled demo app (tests/app/demo-app), never on a
 // real repository. Each scenario is the demo app plus one planted change, committed into a local
 // git cache so the normal pipeline (checkout, install, checks, security hunt, fix agent, verify,
 // judge) runs on it exactly as on a pull request. Nothing here talks to GitHub, Sentry, Slack or
@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { IncidentFacts } from "../../agent/src/integrations/sentry";
-import { cacheDir, labDir, rootDir } from "./env";
+import { cacheDir, rootDir } from "./env";
 
 /** The repository name Quick Judge Mode uses (src/lib/models.ts DEMO_REPO). */
 export const DEMO_REPO = "demo-app";
@@ -19,9 +19,9 @@ export const isDemoRepo = (repo: string | null | undefined) =>
   repo === DEMO_REPO;
 
 /** The bundled copy of Testing_SRE_Demo_App. */
-export const demoAppDir = path.join(labDir, "fixtures", "demo-app");
+export const demoAppDir = path.join(rootDir, "tests", "app", "demo-app");
 /** The trap pack (Agentware 2026 Trap Pack, Hackathon Raptors, CC BY 4.0). */
-export const trapPackDir = path.join(rootDir, "fixtures", "trap-pack");
+export const trapPackDir = path.join(rootDir, "tests", "trap-pack");
 /** The local git cache the demo commits live in; checkout() clones from it like any cache. */
 export const demoCache = path.join(cacheDir, "repos", `${DEMO_REPO}.git`);
 

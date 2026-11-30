@@ -11,18 +11,10 @@
     "format": "biome format --write",
     "db:up": "docker compose up -d --wait db",
     "db:migrate": "node scripts/migrate.mjs",
-    "db:backup": "node scripts/db-backup.mjs",
-    "db:restore": "node scripts/db-restore.mjs",
     "db:psql": "docker compose exec db sh -c \"psql -U $POSTGRES_USER -d $POSTGRES_DB\"",
-    "db:selftest": "node scripts/db-selftest.mjs",
     "temporal:dev": "node scripts/temporal-dev.mjs",
     "temporal:worker": "pnpm --dir pipeline run worker",
-    "lab": "pnpm --dir pipeline run lab",
-    "lab:viewer": "pnpm --dir Tests viewer",
-    "webhooks:test": "node scripts/webhook-test.mjs",
-    "slack:test": "node scripts/slack-test.mjs",
-    "slack:socket": "node scripts/slack-test.mjs --socket",
-    "agent:test": "pnpm --dir agent run test"
+    "lab": "pnpm --dir pipeline run lab"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.4.0",

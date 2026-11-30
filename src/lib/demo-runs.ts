@@ -27,7 +27,7 @@ const MAX_LIVE = 2;
 /** A demo run still unfinished after this long is treated as dead (a crashed worker). */
 const STALE_MS = 45 * 60_000;
 
-export const TRAP_DIR = path.join(process.cwd(), "fixtures", "trap-pack");
+export const TRAP_DIR = path.join(process.cwd(), "tests", "trap-pack");
 
 const RUN_IDS = new Set<string>([
   ...DEMO_RUNS.map((r) => r.id),

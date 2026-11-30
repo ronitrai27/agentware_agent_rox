@@ -50,3 +50,7 @@ next-env.d.ts
 
 # local Temporal dev server data
 /.temporal/
+
+# pipeline run outputs
+/pipeline/runs/
+/pipeline/.cache/
